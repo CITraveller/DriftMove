@@ -51,6 +51,49 @@ api.get('/geo/route', async (req, res) => {
     res.json(await geo.route(points as Point[]));
   } catch { res.status(503).json({ error: 'Driving route unavailable. Please check the addresses and retry.' }); }
 });
+api.get('/reports/overview', async (_req, res, next) => {
+  try {
+    const [totals, fleet, days] = await Promise.all([
+      pool.query("SELECT count(*)::int AS total, count(*) FILTER (WHERE status IN ('ASSIGNED','IN_TRANSIT'))::int AS active, COALESCE(sum(fare) FILTER (WHERE status='COMPLETED'),0)::bigint AS revenue FROM trips"),
+      pool.query("SELECT count(*)::int AS total, count(*) FILTER (WHERE kyc_status='APPROVED')::int AS approved, count(*) FILTER (WHERE kyc_status='UNDER_REVIEW')::int AS review, count(*) FILTER (WHERE kyc_status='REJECTED')::int AS rejected, count(*) FILTER (WHERE is_online)::int AS online FROM partners"),
+      pool.query("SELECT d::date::text AS day, count(t.id)::int AS bookings FROM generate_series((now() AT TIME ZONE 'Asia/Kolkata')::date - 6, (now() AT TIME ZONE 'Asia/Kolkata')::date, interval '1 day') d LEFT JOIN trips t ON (t.created_at AT TIME ZONE 'Asia/Kolkata')::date=d::date GROUP BY d ORDER BY d")
+    ]);
+    res.json({ ...totals.rows[0], ...{ fleet: fleet.rows[0], days: days.rows } });
+  } catch (e) { next(e); }
+});
+api.get('/trips/page', async (req, res, next) => {
+  const status = typeof req.query.status === 'string' && ['PENDING','ASSIGNED','IN_TRANSIT','COMPLETED','CANCELLED'].includes(req.query.status) ? req.query.status : null;
+  const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0,100) : '';
+  const limit = Math.min(100,Math.max(1,Math.floor(Number(req.query.limit) || 20)));
+  const offset = Math.max(0,Math.floor(Number(req.query.offset) || 0));
+  const where = "($1::text IS NULL OR t.status=$1) AND ($2='' OR t.id::text ILIKE '%'||$2||'%' OR v.name ILIKE '%'||$2||'%' OR COALESCE(p.name,'') ILIKE '%'||$2||'%' OR EXISTS (SELECT 1 FROM trip_stops s WHERE s.trip_id=t.id AND s.address ILIKE '%'||$2||'%'))";
+  const joins = ' FROM trips t JOIN vehicle_types v ON v.id=t.vehicle_type_id LEFT JOIN partners p ON p.id=t.partner_id ';
+  try {
+    const count = await pool.query('SELECT count(*)::int AS total'+joins+'WHERE '+where,[status,q]);
+    const rows = await pool.query("SELECT t.*,v.name AS vehicle,p.name AS partner,(SELECT json_agg(s.address ORDER BY s.sequence) FROM trip_stops s WHERE s.trip_id=t.id) AS stops"+joins+"WHERE "+where+' ORDER BY t.id DESC LIMIT $3 OFFSET $4',[status,q,limit,offset]);
+    res.json({ total:count.rows[0].total, rows:rows.rows });
+  } catch (e) { next(e); }
+});
+api.get('/reports/active-locations', async (_req, res, next) => {
+  try {
+    const result = await pool.query("SELECT t.id,t.status,p.name AS partner,p.last_lat,p.last_lng,p.location_updated_at,(SELECT json_build_object('lat',s.lat,'lng',s.lng) FROM trip_stops s WHERE s.trip_id=t.id ORDER BY s.sequence LIMIT 1) AS pickup FROM trips t LEFT JOIN partners p ON p.id=t.partner_id WHERE t.status IN ('ASSIGNED','IN_TRANSIT') ORDER BY t.id DESC");
+    res.json(result.rows);
+  } catch (e) { next(e); }
+});
+api.get('/trips/:id/suggested-partners', async (req, res, next) => {
+  try {
+    const pickup = (await pool.query('SELECT lat,lng FROM trip_stops WHERE trip_id=$1 ORDER BY sequence LIMIT 1',[req.params.id])).rows[0];
+    const trip = (await pool.query('SELECT vehicle_type_id FROM trips WHERE id=$1',[req.params.id])).rows[0];
+    if (!trip) { res.status(404).json({ error: 'Trip not found.' }); return; }
+    const partners = (await pool.query("SELECT id,name,last_lat,last_lng,location_updated_at FROM partners WHERE kyc_status='APPROVED' AND is_online AND vehicle_type_id=$1",[trip.vehicle_type_id])).rows;
+    const rows = partners.map(p => ({
+      id:p.id, name:p.name, locationUpdatedAt:p.location_updated_at,
+      distanceKm: pickup?.lat != null && pickup?.lng != null && p.last_lat != null && p.last_lng != null
+        ? Math.round(distanceKm(pickup,{lat:p.last_lat,lng:p.last_lng})*10)/10 : null
+    })).sort((a,b) => (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity));
+    res.json(rows);
+  } catch (e) { next(e); }
+});
 api.get('/vehicles', async (_req, res, next) => {
   try { res.json((await pool.query('SELECT * FROM vehicle_types WHERE active ORDER BY base_fare')).rows); }
   catch (e) { next(e); }

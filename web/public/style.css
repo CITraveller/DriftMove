@@ -21,3 +21,8 @@
 .geo-results button{display:grid;gap:3px;text-align:left;background:transparent;border:0;border-radius:8px;padding:9px;min-height:44px;color:var(--ink)}
 .geo-results button:hover{background:var(--bg)}
 .geo-results small{color:var(--muted);font-weight:400}
+.dispatch-map{height:330px;width:100%;border-radius:14px;overflow:hidden;background:var(--bg);z-index:0}
+.page-controls{display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:12px 16px;border-top:1px solid var(--border)}
+.page-controls span{margin-right:auto;color:var(--muted);font-size:13px}
+button:disabled{opacity:.55;cursor:default}
+#command-results button[hidden]{display:none}

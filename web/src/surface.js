@@ -1,4 +1,5 @@
 import { selectedPoints } from './geo-ui.js';
+import { mountDispatchMap, clearDispatchMap } from './dispatch-map.js';
 const paths = {
   grid:'<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="14" y="3" width="7" height="8" rx="2"/><rect x="3" y="14" width="8" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>',
   truck:'<path d="M3 6h12v11H3zM15 10h4l3 4v3h-7"/><circle cx="7" cy="18" r="2"/><circle cx="18" cy="18" r="2"/>',
@@ -24,16 +25,8 @@ const paths = {
 const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${paths[name] || paths.grid}</svg>`;
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money = n => '₹' + Number(n).toLocaleString('en-IN', {maximumFractionDigits:0});
-const vehicles = [
-  {name:'3 Wheeler',capacity:500,size:'1.5 × 1.2 × 1.2 m',base:220,rate:18},
-  {name:'7ft',capacity:750,size:'2.1 × 1.3 × 1.5 m',base:300,rate:22},
-  {name:'8ft',capacity:1000,size:'2.5 × 1.4 × 1.8 m',base:420,rate:25},
-  {name:'Pickup/Dost',capacity:1250,size:'2.2 × 1.4 × 1.8 m',base:480,rate:28},
-  {name:'Tata 407',capacity:2500,size:'3.1 × 1.7 × 1.9 m',base:650,rate:34},
-  {name:'Motorcycle',capacity:20,size:'0.5 × 0.5 × 0.5 m',base:100,rate:12},
-  {name:'Mumbai Intercity',capacity:3000,size:'4.0 × 1.8 × 2.0 m',base:1800,rate:40}
-];
-const apiMode = import.meta.env.VITE_API_MODE === 'true';
+const vehicles = [];
+const apiMode = true;
 let apiError = '';
 const statusNames = {PENDING:'Pending',ASSIGNED:'Assigned',IN_TRANSIT:'In transit',COMPLETED:'Completed',CANCELLED:'Cancelled',UNDER_REVIEW:'Under review',APPROVED:'Approved',REJECTED:'Rejected'};
 async function request(path, method='GET', body) {
@@ -43,12 +36,13 @@ async function request(path, method='GET', body) {
   return data;
 }
 async function loadApi() {
-  const [tripRows,partnerRows,vehicleRows,walletRows,userRows]=await Promise.all([
-    request('/trips?limit=100'),request('/partners'),request('/vehicles'),request('/demo/wallets'),request('/users')
+  const [tripRows,partnerRows,vehicleRows,walletRows,userRows,report]=await Promise.all([
+    request('/trips?limit=100'),request('/partners'),request('/vehicles'),request('/demo/wallets'),request('/users'),request('/reports/overview')
   ]);
+  state.report=report;
   vehicles.splice(0,vehicles.length,...vehicleRows.map(v=>({id:Number(v.id),name:v.name,capacity:v.capacity_kg,size:v.dimensions,base:v.base_fare,rate:v.per_km_rate})));
   state.bookings=tripRows.map(t=>({id:Number(t.id),pickup:t.stops?.[0]||'',drop:t.stops?.at(-1)||'',stops:t.stops?.slice(1,-1)||[],time:t.pickup_time||'ASAP',vehicle:t.vehicle,partner:t.partner||'Unassigned',fare:t.fare,distance:Number(t.distance_km),status:statusNames[t.status]}));
-  state.partners=partnerRows.map(p=>({id:Number(p.id),name:p.name,vehicle:vehicles.find(v=>v.id===Number(p.vehicle_type_id))?.name||'',number:p.vehicle_number,status:statusNames[p.kyc_status]||'Pending'}));
+  state.partners=partnerRows.map(p=>({id:Number(p.id),name:p.name,vehicle:vehicles.find(v=>v.id===Number(p.vehicle_type_id))?.name||'',number:p.vehicle_number,status:statusNames[p.kyc_status]||'Pending',online:p.is_online}));
   state.customerWallet=walletRows.find(w=>w.role==='CUSTOMER')?.balance||0;
   state.partnerWallet=walletRows.find(w=>w.role==='PARTNER')?.balance||0;
   const roleLabels={SUPER_ADMIN:'Super Admin',ADMIN:'Admin',ONBOARDING_EXEC:'Onboarding Executive',CUSTOMER:'Customer',PARTNER:'Partner'};
@@ -56,32 +50,43 @@ async function loadApi() {
   apiError='';
 }
 async function apiChange(path,method,body,message) {
-  try {await request(path,method,body);await loadApi();render();toast(message);return true;}
+  try {await request(path,method,body);await loadApi();pageKey='';render();toast(message);return true;}
   catch(error){toast(error.message||'Could not reach the API');return false;}
 }
-const initial = {
-  bookings:[
-    {id:1048,pickup:'Wadgaon Sheri',drop:'Kharadi',vehicle:'8ft',partner:'Rohit Kulkarni',fare:670,status:'In transit',distance:15},
-    {id:1047,pickup:'Baner',drop:'Hinjewadi',vehicle:'3 Wheeler',partner:'Amit Shah',fare:400,status:'Assigned',distance:15},
-    {id:1046,pickup:'Hadapsar',drop:'Magarpatta',vehicle:'Pickup/Dost',partner:'Suresh Patil',fare:592,status:'Completed',distance:9},
-    {id:1045,pickup:'Kothrud',drop:'Shivajinagar',vehicle:'7ft',partner:'Unassigned',fare:388,status:'Pending',distance:9},
-    {id:1044,pickup:'Viman Nagar',drop:'Pimpri',vehicle:'8ft',partner:'Neha Joshi',fare:720,status:'Completed',distance:17}
-  ],
-  partners:[
-    {name:'Rohit Kulkarni',vehicle:'8ft',number:'MH12 AB 1234',status:'Approved'},
-    {name:'Amit Shah',vehicle:'3 Wheeler',number:'MH14 CD 5678',status:'Approved'},
-    {name:'Suresh Patil',vehicle:'Pickup/Dost',number:'MH12 EF 9012',status:'Approved'},
-    {name:'Neha Joshi',vehicle:'8ft',number:'MH12 GH 3456',status:'Approved'},
-    {name:'Vikram Deshmukh',vehicle:'7ft',number:'MH12 JK 7890',status:'Under review'},
-    {name:'Farhan Shaikh',vehicle:'Tata 407',number:'MH14 LM 2468',status:'Under review'}
-  ],
-  customerWallet:1200, partnerWallet:850, nearby:true, duty:true, theme:'light',
-  users:[{name:'Super Admin',role:'Super Admin'},{name:'Operations Admin',role:'Admin'},{name:'Onboarding Team',role:'Onboarding Executive'}]
-};
-let state;
-try { state = {...structuredClone(initial), ...JSON.parse(localStorage.getItem('driftmove-v1') || '{}')}; } catch { state = structuredClone(initial); }
+const initial = {bookings:[],partners:[],users:[],customerWallet:0,partnerWallet:0,nearby:false,duty:false,theme:'light',report:null};
+let state=structuredClone(initial);
+try { state.theme=localStorage.getItem('driftmove-theme') || 'light'; } catch {}
 let view='Overview', workspace='Operations', filter='All', search='', modal=null, toastTimer;
-const save = () => { try {localStorage.setItem('driftmove-v1',JSON.stringify(state));} catch {} };
+let pageOffset=0, pageRows=[], pageTotal=0, pageKey='', pageTimer;
+let selectedPartner=0;
+const pageSize=20;
+const statusValues={'Pending':'PENDING','Assigned':'ASSIGNED','In transit':'IN_TRANSIT','Completed':'COMPLETED','Cancelled':'CANCELLED'};
+function mapTrip(t) {
+  return {id:Number(t.id),pickup:t.stops?.[0]||'',drop:t.stops?.at(-1)||'',stops:t.stops?.slice(1,-1)||[],
+    time:t.pickup_time||'ASAP',vehicle:t.vehicle,partner:t.partner||'Unassigned',fare:t.fare,
+    distance:Number(t.distance_km),status:statusNames[t.status]};
+}
+function pageMarkup() {
+  return bookingTable(pageRows)+`<div class="page-controls"><span>${pageTotal ? pageOffset+1 : 0}–${Math.min(pageOffset+pageSize,pageTotal)} of ${pageTotal}</span>
+    <button class="secondary" data-page="prev" ${pageOffset===0?'disabled':''}>Previous</button>
+    <button class="secondary" data-page="next" ${pageOffset+pageSize>=pageTotal?'disabled':''}>Next</button></div>`;
+}
+async function loadBookingPage() {
+  const key=JSON.stringify([filter,search,pageOffset]);
+  if(key===pageKey)return;
+  pageKey=key;
+  const params=new URLSearchParams({limit:String(pageSize),offset:String(pageOffset),q:search,status:statusValues[filter]||''});
+  try {
+    const data=await request('/trips/page?'+params);
+    if(key!==pageKey)return;
+    pageRows=data.rows.map(mapTrip);pageTotal=data.total;
+    const target=document.getElementById('booking-page');
+    if(target)target.innerHTML=pageMarkup();
+  } catch {
+    if(key===pageKey) {pageKey='';const target=document.getElementById('booking-page');if(target)target.textContent='Bookings unavailable. Retry connection.';}
+  }
+}
+const save = () => { try {localStorage.setItem('driftmove-theme',state.theme);} catch {} };
 const nav = [
   ['Overview','grid'],['Bookings','box'],['Partners','truck'],['KYC approvals','shield'],['Dispatch','route'],
   ['Wallet & revenue','wallet'],['Users','users'],['Settings','settings']
@@ -101,18 +106,19 @@ function shell(body) {
       ${links.map(([name,glyph])=>`<button class="nav-item ${view===name?'active':''}" data-view="${name}">${icon(glyph)}<span>${name}</span>${name==='KYC approvals'&&review?`<span class="nav-count">${review}</span>`:''}</button>`).join('')}
       <div class="side-label">SWITCH WORKSPACE</div>
       ${[['Operations','grid'],['Customer','phone'],['Partner','truck']].map(([name,glyph])=>`<button class="nav-item ${workspace===name&&name!=='Operations'?'active':''}" data-workspace="${name}">${icon(glyph)}<span>${name}</span></button>`).join('')}
-      <div class="side-foot"><strong><span class="online-dot"></span>DriftMove workspace</strong><small>${apiMode?'Shared test environment':'Local demo environment'}</small></div>
+      <div class="side-foot"><strong><span class="online-dot"></span>DriftMove workspace</strong><small>Shared workspace</small></div>
     </aside>
     <div class="workspace">
       <header class="topbar">
         <button class="icon-btn menu-btn" data-action="menu" aria-label="Open navigation">${icon('menu')}</button>
         <div class="crumb"><span class="parent">${workspace}</span><span class="chev">${icon('chevron')}</span><b>${escapeHtml(view)}</b></div>
         <div class="top-actions">
+          <button class="icon-btn" data-action="command" aria-label="Search navigation">${icon('grid')}</button>
           <button class="icon-btn" data-action="notifications" aria-label="Notifications">${icon('bell')}${review?'<i class="notice-dot"></i>':''}</button>
-          <button class="account" data-action="account"><span class="avatar">${workspace==='Operations'?'SA':workspace==='Customer'?'CU':'PK'}</span><span class="account-text"><strong>${workspace==='Operations'?'Super Admin':workspace+' workspace'}</strong><small>DriftMove</small></span>${icon('down')}</button>
+          <button class="account" data-action="account"><span class="avatar">${workspace==='Operations'?'OP':workspace==='Customer'?'CU':'PK'}</span><span class="account-text"><strong>${workspace} workspace</strong><small>DriftMove</small></span>${icon('down')}</button>
         </div>
       </header>
-      <main class="content">${apiError?`<div class="panel feature-card"><h3>API unavailable</h3><p class="sub">Check that the local API and database are running.</p><button class="secondary" data-action="retry">Retry connection</button></div>`:''}${body}</main>
+      <main class="content">${apiError?`<div class="panel feature-card"><h3>API unavailable</h3><p class="sub">The workspace could not connect to the API.</p><button class="secondary" data-action="retry">Retry connection</button></div>`:''}${body}</main>
     </div></div><div id="modal-root"></div><div id="toast-root"></div>`;
 }
 function heading(title,subtitle,action='') {
@@ -122,12 +128,15 @@ function metric(label,value,glyph,color,note,trend='') {
   return `<div class="metric"><div class="metric-top"><span class="metric-icon ${color}">${icon(glyph)}</span>${trend?`<span class="trend">${trend}</span>`:''}</div><div class="metric-label">${label}</div><div class="metric-value">${value}</div><div class="metric-note">${note}</div></div>`;
 }
 function chart() {
-  return `<svg class="chart" viewBox="0 0 500 150" preserveAspectRatio="none" role="img" aria-label="Illustrative booking activity over seven days">
+  const days=state.report?.days || [];
+  const max=Math.max(1,...days.map(d=>d.bookings));
+  const points=days.map((d,i)=>[30+i*468/Math.max(1,days.length-1),120-100*d.bookings/max]);
+  const line=points.map(([x,y],i)=>(i?'L':'M')+x+' '+y).join(' ');
+  return `<svg class="chart" viewBox="0 0 500 150" preserveAspectRatio="none" role="img" aria-label="Booking activity over seven days">
     <defs><linearGradient id="area" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#f26b21" stop-opacity=".28"/><stop offset="1" stop-color="#f26b21" stop-opacity=".015"/></linearGradient></defs>
-    ${[18,52,86,120].map((y,i)=>`<line x1="29" x2="499" y1="${y}" y2="${y}" stroke="#bfc4cd" stroke-opacity=".45" stroke-dasharray="4 4"/><text x="0" y="${y+4}" font-size="10" fill="#828894">${[60,40,20,0][i]}</text>`).join('')}
-    <path d="M30 102 C55 100 65 76 99 82 S145 99 176 65 S219 61 250 72 S290 47 325 48 S374 71 400 43 S456 26 498 22 L498 120 L30 120Z" fill="url(#area)"/>
-    <path d="M30 102 C55 100 65 76 99 82 S145 99 176 65 S219 61 250 72 S290 47 325 48 S374 71 400 43 S456 26 498 22" stroke="#f26b21" stroke-width="3" vector-effect="non-scaling-stroke" fill="none"/>
-  </svg><div class="chart-labels">${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(d=>`<span>${d}</span>`).join('')}</div>`;
+    ${[20,53,86,120].map((y,i)=>`<line x1="29" x2="499" y1="${y}" y2="${y}" stroke="#bfc4cd" stroke-opacity=".45" stroke-dasharray="4 4"/><text x="0" y="${y+4}" font-size="10" fill="#828894">${Math.round(max*(3-i)/3)}</text>`).join('')}
+    ${points.length?`<path d="${line} L498 120 L30 120 Z" fill="url(#area)"/><path d="${line}" stroke="#f26b21" stroke-width="3" vector-effect="non-scaling-stroke" fill="none"/>`:''}
+  </svg><div class="chart-labels">${days.map(d=>`<span>${new Date(d.day+'T12:00:00').toLocaleDateString('en-IN',{weekday:'short'})}</span>`).join('')}</div>`;
 }
 function bookingTable(list, compact=false) {
   if(!list.length) return '<div class="empty">No orders yet.</div>';
@@ -140,13 +149,13 @@ function overview() {
   return heading('Operations overview','Monitor your bookings, partners and fleet in one place.',btn('Create booking','create','primary','plus'))+
       `<section class="hero"><div class="hero-copy"><div class="hero-kicker">${icon('truck')} Fleet overview</div><h2>Every move, in view.</h2><p>Manage your logistics network and keep every delivery moving.</p></div><img class="hero-art" src="/fleet-art.svg" alt=""></section>
     <section class="metrics">
-      ${metric('Total bookings',state.bookings.length,'box','','All recorded bookings')}
-      ${metric('Active trips',state.bookings.filter(b=>['In transit','Assigned'].includes(b.status)).length,'route','blue','Currently assigned or in transit')}
-      ${metric('Approved partners',state.partners.filter(p=>p.status==='Approved').length,'users','green','Verified fleet partners')}
+      ${metric('Total bookings',state.report?.total ?? 0,'box','','All recorded bookings')}
+      ${metric('Active trips',state.report?.active ?? 0,'route','blue','Currently assigned or in transit')}
+      ${metric('Approved partners',state.report?.fleet.approved ?? 0,'users','green','Verified fleet partners')}
       ${metric('Pending KYC',pending,'shield','purple','Awaiting review')}
     </section>
     <div class="chart-grid">
-      <section class="panel"><div class="panel-head"><div><h2>Booking activity</h2><p class="sub">Illustrative weekly activity</p></div><span class="chart-key"><i class="key-dot"></i>Bookings</span></div><div class="chart-wrap">${chart()}</div></section>
+      <section class="panel"><div class="panel-head"><div><h2>Booking activity</h2><p class="sub">Last seven days</p></div><span class="chart-key"><i class="key-dot"></i>Bookings</span></div><div class="chart-wrap">${chart()}</div></section>
       <section class="panel"><div class="panel-head"><div><h2>Fleet status</h2><p class="sub">Partner verification</p></div></div>
       <div class="fleet-body"><div class="donut" style="background:conic-gradient(#f26b21 0 ${state.partners.length?100*state.partners.filter(p=>p.status==='Approved').length/state.partners.length:0}%,#5c8ed8 0 100%)"><div class="donut-center"><b>${state.partners.length}</b><small>Partners</small></div></div>
       <div class="legend"><div><i></i>Approved <b>${state.partners.filter(p=>p.status==='Approved').length}</b></div><div><i class="blue"></i>In review <b>${pending}</b></div><div><i class="gray"></i>Rejected <b>${state.partners.filter(p=>p.status==='Rejected').length}</b></div></div></div></section>
@@ -159,7 +168,8 @@ function operationsView() {
     const list=state.bookings.filter(b=>(filter==='All'||b.status===filter)&&[b.id,b.pickup,b.drop,b.vehicle,b.partner].join(' ').toLowerCase().includes(search.toLowerCase()));
     return heading(view==='Dispatch'?'Trip dispatch':'Bookings',view==='Dispatch'?'Assign and manage trips across your fleet.':'Review and manage all customer bookings.',btn('Create booking','create','primary','plus'))+
       `<div class="toolbar"><input id="search" placeholder="Search bookings or routes" value="${escapeHtml(search)}"><select id="filter" aria-label="Filter status">${['All','Pending','Assigned','In transit','Completed','Cancelled'].map(s=>`<option ${s===filter?'selected':''}>${s}</option>`).join('')}</select>${btn('Export CSV','export','secondary','download')}</div>
-      <section class="panel">${bookingTable(list)}</section>`;
+      ${view==='Dispatch'?'<section class="panel feature-card"><h2>Active trip locations</h2><p class="sub">Last reported positions and pickup locations</p><div id="dispatch-map" class="dispatch-map"></div></section>':''}
+      <section class="panel" id="booking-page">${pageMarkup()}</section>`;
   }
   if(view==='Partners'||view==='KYC approvals') {
     const list=state.partners.filter(p=>view!=='KYC approvals'||p.status==='Under review');
@@ -174,7 +184,7 @@ function operationsView() {
   if(view==='Users') return heading('User management','Manage workspace accounts.',btn('Add user','user','primary','plus'))+
     `<section class="panel"><div class="table-wrap"><table><thead><tr><th>Name</th><th>Role</th></tr></thead><tbody>${state.users.map(u=>`<tr><td>${escapeHtml(u.name)}</td><td>${escapeHtml(u.role)}</td></tr>`).join('')}</tbody></table></div></section>`;
   return heading('Settings','Customize your DriftMove workspace.')+
-    `<section class="panel feature-card"><h2>Appearance</h2><p class="sub">Choose a workspace theme.</p><div class="tabs-inline">${btn('Light','light',state.theme==='light'?'primary':'secondary')}${btn('Dark','dark',state.theme==='dark'?'primary':'secondary')}</div><h2>Local data</h2><p class="sub">Restore the original demonstration records.</p>${btn('Reset demo data','reset','secondary')}</section>`;
+    `<section class="panel feature-card"><h2>Appearance</h2><p class="sub">Choose a workspace theme.</p><div class="tabs-inline">${btn('Light','light',state.theme==='light'?'primary':'secondary')}${btn('Dark','dark',state.theme==='dark'?'primary':'secondary')}</div></section>`;
 }
 function customerView() {
   if(view==='Book') return heading('Book a trip','Choose a pickup and drop to plan your delivery.',btn('New booking','create','primary','plus'))+
@@ -183,26 +193,34 @@ function customerView() {
   if(view==='Trips') return heading('My trips','Track and review your bookings.')+`<section class="panel">${bookingTable(state.bookings)}</section>`;
   if(view==='Wallet') return heading('My wallet','Manage your booking balance.')+
     `<section class="hero"><div class="hero-copy"><div class="hero-kicker">${icon('wallet')} Available balance</div><h2>${money(state.customerWallet)}</h2><p>Customer wallet</p></div></section><section class="panel feature-card"><h2>Wallet actions</h2><p class="sub">Add demo balance for bookings. Customer withdrawals are unavailable.</p>${btn('Add money','topup','primary','plus')}</section>`;
-  return heading('Customer profile','Your DriftMove account overview.')+`<section class="panel feature-card"><span class="avatar">CU</span><h2>Customer workspace</h2><p class="sub">Local demonstration account</p></section>`;
+  return heading('Customer profile','Your DriftMove account overview.')+`<section class="panel feature-card"><h2>Customer workspace</h2><p class="sub">Account selection is not connected.</p></section>`;
 }
 function partnerView() {
-  if(view==='Pickup') return heading('Available pickups','Review trips and manage your duty status.',btn(state.duty?'Go off duty':'Go on duty','duty','secondary','clock'))+
-    `<div class="toolbar"><span class="chip ${state.duty?'green':'gray'}">${state.duty?'On duty':'Off duty'}</span><label><input id="nearby" type="checkbox" ${state.nearby?'checked':''} style="min-height:0"> Nearby trips</label></div>
-    <div class="cards-grid">${state.duty?state.bookings.filter(b=>b.status==='Pending').map(b=>`<section class="panel feature-card"><span class="trip-id">#DM-${b.id}</span><h3>${escapeHtml(b.pickup)} → ${escapeHtml(b.drop)}</h3><p class="sub">${escapeHtml(b.vehicle)} · ${b.distance} km</p><h2>${money(b.fare)}</h2><button class="primary" data-accept="${b.id}">Accept trip</button></section>`).join('')||'<div class="empty">No orders yet.</div>':'<div class="empty">Go on duty to view pickups.</div>'}</div>`;
-  if(view==='Record') return heading('Trip record','Review ongoing and completed trips.')+`<section class="panel">${bookingTable(state.bookings.filter(b=>b.partner==='Rohit Kulkarni'))}</section>`;
-  if(view==='Wallet') return heading('Partner wallet','Review your balance and available funds.')+
-    `<section class="hero"><div class="hero-copy"><div class="hero-kicker">${icon('wallet')} Balance</div><h2>${money(state.partnerWallet)}</h2><p>Minimum ₹250 · Cashable ${money(Math.max(0,state.partnerWallet-250))}</p></div></section>
-    <section class="panel feature-card"><h2>Wallet actions</h2><p class="sub">Balance under review · ₹0</p><div class="tabs-inline">${btn('Top up','topup','primary','plus')}${btn('Cashout','cashout','secondary','wallet')}</div><h3>Bank account</h3><p class="sub">Demo account ending in 4821</p><p class="sub">Contact your onboarding executive to change bank details.</p></section>`;
-  if(view==='Mission') return heading('Missions','Your partner milestones.')+`<section class="panel feature-card"><h2>Complete your first delivery</h2><p class="sub">Complete a trip to finish this milestone.</p>${chip(state.bookings.some(b=>b.partner==='Rohit Kulkarni'&&b.status==='Completed')?'Completed':'In progress')}</section>`;
+  const selected=state.partners.find(p=>p.id===selectedPartner);
+  if(view==='Pickup') return heading('Available pickups','Review your assigned workspace and duty status.')+
+    `<div class="toolbar"><label>Partner <select id="partner-select"><option value="">Select partner</option>${state.partners.map(p=>`<option value="${p.id}" ${p.id===selectedPartner?'selected':''}>${escapeHtml(p.name)}</option>`).join('')}</select></label>
+    <button class="secondary" data-action="duty" ${selected?'':'disabled'}>${selected?.online?'Go off duty':'Go on duty'}</button></div>
+    <section class="panel feature-card"><p class="sub">${selected?'Nearby pickups are managed in the partner app.':'Select a partner to continue.'}</p></section>`;
+  if(view==='Record') return heading('Trip record','Review ongoing and completed trips.')+
+    `<section class="panel">${bookingTable(selected?state.bookings.filter(b=>b.partner===selected.name):[])}</section>`;
+  if(view==='Wallet') return heading('Partner wallet','Review your wallet balance.')+
+    `<section class="panel feature-card"><p class="sub">Wallet actions are available in the partner app after selecting an account.</p></section>`;
+  if(view==='Mission') return heading('Missions','Partner milestones.')+
+    `<section class="panel feature-card"><p class="sub">Select a partner in the Android app to view milestones.</p></section>`;
   return heading('Partner profile','Verification and vehicle information.')+
-    `<section class="panel feature-card"><span class="avatar">RK</span><h2>Rohit Kulkarni</h2><p class="sub">8ft · MH12 AB 1234</p>${chip('Approved')}<h3 style="margin-top:20px">Verification progress</h3>${['Account created','Documents uploaded','Under review','Approved','Wallet minimum met'].map(s=>`<p class="sub">✓ ${s}</p>`).join('')}</section>`;
+    `<section class="panel feature-card"><h2>Partner workspace</h2><p class="sub">Select a partner from Pickup to view their trip record.</p></section>`;
 }
 let mount = html => {document.getElementById('app').innerHTML=html;};
 function render() {
+  clearDispatchMap();
   const existingModal=document.getElementById('modal-root');
   if(existingModal)existingModal.innerHTML='';
   document.documentElement.dataset.theme=state.theme;
   mount(shell(workspace==='Operations'?operationsView():workspace==='Customer'?customerView():partnerView()));
+  if(workspace==='Operations' && ['Bookings','Dispatch'].includes(view)) {
+    loadBookingPage();
+    if(view==='Dispatch') mountDispatchMap();
+  }
 }
 function toast(message) {
   const root=document.getElementById('toast-root');
@@ -250,10 +268,21 @@ function updateBookingFields() {
 function changeWorkspace(name) {
   workspace=name;view=name==='Operations'?'Overview':name==='Customer'?'Book':'Pickup';filter='All';search='';render();
 }
-function changeView(name) {view=name;filter='All';search='';render();}
+function changeView(name) {view=name;filter='All';search='';pageOffset=0;pageKey='';render();}
 function persistRender(message) {save();render();if(message)toast(message);}
-function exportBookings() {
-  const rows=[['ID','Pickup','Drop','Vehicle','Partner','Fare','Status'],...state.bookings.map(b=>[b.id,b.pickup,b.drop,b.vehicle,b.partner,b.fare,b.status])];
+async function exportBookings() {
+  const bookings=[];
+  try {
+    let offset=0, total=1;
+    while(offset<total) {
+      const params=new URLSearchParams({limit:'100',offset:String(offset),q:search,status:statusValues[filter]||''});
+      const page=await request('/trips/page?'+params);
+      total=page.total;bookings.push(...page.rows.map(mapTrip));
+      if(!page.rows.length)break;
+      offset+=page.rows.length;
+    }
+  } catch {toast('Export unavailable');return;}
+  const rows=[['ID','Pickup','Drop','Vehicle','Partner','Fare','Status'],...bookings.map(b=>[b.id,b.pickup,b.drop,b.vehicle,b.partner,b.fare,b.status])];
   const csv=rows.map(r=>r.map(v=>'"'+String(v).replaceAll('"','""')+'"').join(',')).join('\n');
   const url=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));const a=document.createElement('a');a.href=url;a.download='driftmove-bookings.csv';a.click();URL.revokeObjectURL(url);
 }
@@ -268,12 +297,26 @@ function bookingDetails(id) {
     ${workspace==='Operations'&&b.status==='Pending'? `<button class="primary" data-assign="${id}">Assign</button>`:''}
     ${workspace==='Operations'&&b.status==='Assigned'? `<button class="primary" data-update="${id}" data-status="In transit">Start trip</button>`:''}
     ${workspace==='Operations'&&b.status==='In transit'? `<button class="primary" data-update="${id}" data-status="Completed">Complete trip</button>`:''}`);
+  if (workspace==='Operations' && b.status==='Pending') {
+    request('/trips/'+id+'/suggested-partners').then(rows=>{
+      const select=document.getElementById('assign-partner');
+      if(!select)return;
+      select.replaceChildren();
+      rows.forEach(p=>{
+        const option=document.createElement('option');option.value=p.name;
+        option.textContent=p.name+(p.distanceKm==null?' · location unavailable':' · '+p.distanceKm+' km away');
+        select.append(option);
+      });
+      if(!rows.length) {const option=document.createElement('option');option.textContent='No online partners available';select.append(option);}
+    }).catch(()=>{});
+  }
 }
 document.addEventListener('click',async e=>{
   const el=e.target.closest('button');if(!el)return;
   const d=el.dataset;
+  if(d.page){pageOffset=Math.max(0,pageOffset+(d.page==='next'?pageSize:-pageSize));loadBookingPage();return;}
   if(d.workspace){changeWorkspace(d.workspace);return;}
-  if(d.view){changeView(d.view);return;}
+  if(d.view){if(el.closest('#command-results'))workspace='Operations';pageOffset=0;pageKey='';changeView(d.view);return;}
   if(d.vehicle!==undefined){createBooking(Number(d.vehicle));return;}
   if(d.booking){bookingDetails(Number(d.booking));return;}
   if(d.review!==undefined){
@@ -293,14 +336,14 @@ document.addEventListener('click',async e=>{
         const status=Object.entries(statusNames).find(([,name])=>name===d.status)?.[0];
         await apiChange('/trips/'+b.id+'/status','PATCH',{status},'Booking updated');
       } else {
-        const name=d.assign?document.getElementById('assign-partner').value:'Rohit Kulkarni';
+        const name=d.assign?document.getElementById('assign-partner').value:'';
         const partner=state.partners.find(p=>p.name===name);
         if(!partner){toast('Select an approved partner');return;}
         await apiChange('/trips/'+b.id+'/assign','POST',{partnerId:partner.id},'Booking assigned');
       }
       return;
     }
-    if(d.accept){b.partner='Rohit Kulkarni';b.status='Assigned';}
+    if(d.accept){b.status='Assigned';}
     if(d.assign){b.partner=document.getElementById('assign-partner').value;b.status='Assigned';}
     if(d.update){b.status=d.status;}
     persistRender('Booking updated');return;
@@ -313,13 +356,18 @@ document.addEventListener('click',async e=>{
       break;
     case 'close':document.getElementById('modal-root').innerHTML='';break;
     case 'create':createBooking();break;
-    case 'export':exportBookings();toast('CSV exported');break;
+    case 'command':dialog('Search navigation',`<div class="form-grid"><input id="command-search" placeholder="Find a page"><div id="command-results" class="form-grid">${nav.map(([name,glyph])=>`<button class="secondary" data-view="${name}">${icon(glyph)} ${name}</button>`).join('')}</div></div>`);break;
+    case 'export':await exportBookings();break;
     case 'notifications':dialog('Notifications',`<p class="sub">${state.partners.filter(p=>p.status==='Under review').length} partner applications await review.</p>`,btn('View approvals','review-page'));break;
     case 'review-page':changeWorkspace('Operations');changeView('KYC approvals');break;
     case 'account':dialog('Workspace',`<div class="form-grid">${['Operations','Customer','Partner'].map(n=>`<button class="secondary" data-workspace="${n}">${n} workspace</button>`).join('')}</div>`);break;
     case 'onboard':dialog('Onboard partner',`<form id="partner-form" class="form-grid"><label>Full name<input name="name" required></label><label>Vehicle<select name="vehicle">${vehicles.map(v=>`<option>${v.name}</option>`).join('')}</select></label><label>Registration number<input name="number" required></label><button class="primary">Submit for review</button></form>`);break;
     case 'user':dialog('Add user',`<form id="user-form" class="form-grid"><label>Name<input name="name" required></label><label>Role<select name="role"><option>Admin</option><option>Onboarding Executive</option><option>Customer</option><option>Partner</option></select></label><button class="primary">Add user</button></form>`);break;
-    case 'duty':state.duty=!state.duty;persistRender(state.duty?'On duty':'Off duty');break;
+    case 'duty':{
+      const partner=state.partners.find(p=>p.id===selectedPartner);
+      if(partner)await apiChange('/partners/'+partner.id+'/availability','PATCH',{online:!partner.online},'Duty status updated');
+      break;
+    }
     case 'topup':dialog('Add demo balance',`<form id="topup-form" class="form-grid"><label>Amount (₹)<input name="amount" type="number" min="1" max="100000" required value="500"></label><button class="primary">Add balance</button></form>`);break;
     case 'cashout':dialog('Cashout',`<form id="cashout-form" class="form-grid"><p class="sub">Available above minimum · ${money(Math.max(0,state.partnerWallet-250))}</p><label>Amount (₹)<input name="amount" type="number" min="1" max="${Math.max(0,state.partnerWallet-250)}" required></label><button class="primary">Request demo cashout</button></form>`);break;
     case 'light':case 'dark':state.theme=d.action;persistRender('Theme updated');break;
@@ -328,14 +376,18 @@ document.addEventListener('click',async e=>{
   }
 });
 document.addEventListener('input',e=>{
+  if(e.target.id==='command-search'){
+    document.querySelectorAll('#command-results button').forEach(b=>b.hidden=!b.textContent.toLowerCase().includes(e.target.value.toLowerCase()));
+  }
   if(e.target.closest('#booking-form')){updateBookingFields();updateFare();}
   if(e.target.id==='search'){
-    search=e.target.value;const pos=e.target.selectionStart;render();
-    const input=document.getElementById('search');input?.focus();input?.setSelectionRange(pos,pos);
+    search=e.target.value;pageOffset=0;
+    clearTimeout(pageTimer);pageTimer=setTimeout(loadBookingPage,300);
   }
 });
 document.addEventListener('change',e=>{
-  if(e.target.id==='filter'){filter=e.target.value;render();}
+  if(e.target.id==='partner-select'){selectedPartner=Number(e.target.value);render();}
+  if(e.target.id==='filter'){filter=e.target.value;pageOffset=0;render();}
   if(e.target.id==='nearby'){state.nearby=e.target.checked;save();toast('Nearby preference saved');}
   if(e.target.closest('#booking-form')){updateBookingFields();updateFare();}
 });
@@ -380,6 +432,7 @@ document.addEventListener('submit',async e=>{
   }
 });
 document.addEventListener('keydown',e=>{
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();document.querySelector('[data-action="command"]')?.click();}
   if(e.key==='Escape'){const root=document.getElementById('modal-root');if(root)root.innerHTML='';document.getElementById('sidebar')?.classList.remove('open');}
 });
 export function start(renderSurface) {
@@ -398,3 +451,5 @@ export function start(renderSurface) {
     },15000);
   }
 }
+
+
