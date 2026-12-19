@@ -114,7 +114,8 @@ const tripInput = z.object({
   stops: z.array(z.string().trim().min(1).max(300)).min(2).max(7),
   goodsType: z.string().trim().max(100).optional(),
   pickupTime: z.string().datetime().optional(),
-  payFromDemoWallet: z.boolean().optional()
+  customerId: z.coerce.number().int().positive().optional(),
+  payFromWallet: z.boolean().optional()
 });
 api.post('/trips', async (req, res, next) => {
   const parsed = tripInput.safeParse(req.body);
@@ -135,10 +136,18 @@ api.post('/trips', async (req, res, next) => {
     let customerId: string | null = null;
     let walletId: string | null = null;
     let balanceAfter = 0;
-    if (input.payFromDemoWallet) {
-      const wallet = (await client.query("SELECT w.* FROM wallets w JOIN users u ON u.id=w.user_id WHERE u.name='Demo Customer' AND u.role='CUSTOMER' FOR UPDATE OF w")).rows[0];
+    if (input.customerId) {
+      const customer = await client.query("SELECT id FROM users WHERE id=$1 AND role='CUSTOMER'",[input.customerId]);
+      if (!customer.rowCount) { await client.query('ROLLBACK'); res.status(400).json({ error: 'Customer not found.' }); return; }
+      customerId = String(input.customerId);
+    }
+    if (input.payFromWallet) {
+      if (process.env.ENABLE_TEST_WALLET !== 'true' || !customerId) {
+        await client.query('ROLLBACK'); res.status(409).json({ error: 'Test wallet payments are unavailable.' }); return;
+      }
+      const wallet = (await client.query("SELECT w.* FROM wallets w WHERE w.user_id=$1 FOR UPDATE",[customerId])).rows[0];
       if (!wallet || wallet.balance < fare) {
-        await client.query('ROLLBACK'); res.status(409).json({ error: 'Add demo wallet balance before booking' }); return;
+        await client.query('ROLLBACK'); res.status(409).json({ error: 'Insufficient test wallet balance.' }); return;
       }
       customerId = wallet.user_id; walletId = wallet.id; balanceAfter = wallet.balance - fare;
       await client.query('UPDATE wallets SET balance=$1 WHERE id=$2', [balanceAfter, walletId]);
@@ -147,7 +156,7 @@ api.post('/trips', async (req, res, next) => {
       'INSERT INTO trips(vehicle_type_id,distance_km,fare,pickup_time,customer_id,goods_type) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *',
       [input.vehicleTypeId, route.distanceKm, fare, input.pickupTime ?? null, customerId, input.goodsType || null])).rows[0];
     if (walletId) await client.query(
-      "INSERT INTO wallet_transactions(wallet_id,type,amount,balance_after,reference) VALUES ($1,'TRIP_DEBIT',$2,$3,$4)",
+        "INSERT INTO wallet_transactions(wallet_id,type,amount,balance_after,reference) VALUES ($1,'TRIP_DEBIT',$2,$3,$4)",
       [walletId, -fare, balanceAfter, 'trip:' + trip.id]);
     for (let i = 0; i < input.stops.length; i++) {
       await client.query('INSERT INTO trip_stops(trip_id,sequence,address,lat,lng) VALUES ($1,$2,$3,$4,$5)', [trip.id, i, input.stops[i], input.points[i].lat, input.points[i].lng]);
@@ -164,11 +173,11 @@ api.get('/partners', async (_req, res, next) => {
   catch (e) { next(e); }
 });
 api.post('/partners', async (req, res, next) => {
-  const parsed = z.object({ name: z.string().trim().min(1).max(150), vehicleTypeId: z.coerce.number().int().positive(), vehicleNumber: z.string().trim().min(1).max(40) }).safeParse(req.body);
+  const parsed = z.object({ name: z.string().trim().min(1).max(150), vehicleTypeId: z.coerce.number().int().positive(), vehicleNumber: z.string().trim().min(1).max(40), userId: z.coerce.number().int().positive().optional() }).safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: 'Enter partner and vehicle details.' }); return; }
   try {
     const p = parsed.data;
-    const result = await pool.query("INSERT INTO partners(name,vehicle_type_id,vehicle_number,kyc_status) VALUES ($1,$2,$3,'UNDER_REVIEW') RETURNING *", [p.name,p.vehicleTypeId,p.vehicleNumber]);
+    const result = await pool.query("INSERT INTO partners(name,vehicle_type_id,vehicle_number,kyc_status,user_id) VALUES ($1,$2,$3,'UNDER_REVIEW',$4) RETURNING *", [p.name,p.vehicleTypeId,p.vehicleNumber,p.userId ?? null]);
     res.status(201).json(result.rows[0]);
   } catch (e) { next(e); }
 });
@@ -231,33 +240,30 @@ api.patch('/trips/:id/status', async (req, res, next) => {
     io?.emit('trip:status', r.rows[0]); res.json(r.rows[0]);
   } catch (e) { next(e); }
 });
-api.get('/demo/wallets', async (_req, res, next) => {
+api.get('/wallets', async (_req, res, next) => {
   try {
-    const rows = (await pool.query("SELECT u.role,w.balance,w.locked_min FROM wallets w JOIN users u ON u.id=w.user_id WHERE u.name IN ('Demo Customer','Demo Partner')")).rows;
-    res.json(rows);
+    const rows = (await pool.query('SELECT w.id,w.user_id,u.name,u.role,w.balance,w.locked_min FROM wallets w JOIN users u ON u.id=w.user_id ORDER BY w.id')).rows;
+    res.json({ testEnabled: process.env.ENABLE_TEST_WALLET === 'true', rows });
   } catch (e) { next(e); }
 });
-api.post('/demo/wallets/:role', async (req, res, next) => {
-  const parsed = z.object({ amount: z.number().int().positive().max(100000), type: z.enum(['TOPUP','WITHDRAWAL']) }).safeParse(req.body);
-  const role = req.params.role;
-  if (!parsed.success || !['customer','partner'].includes(role) || (role === 'customer' && parsed.data.type === 'WITHDRAWAL')) {
-    res.status(400).json({ error: 'Invalid demo wallet action' }); return;
-  }
+api.post('/wallets/:id/test-transaction', async (req, res, next) => {
+  if (process.env.ENABLE_TEST_WALLET !== 'true') { res.status(409).json({ error:'Test wallet actions are disabled.' }); return; }
+  const parsed = z.object({amount:z.number().int().positive().max(100000),type:z.enum(['TOPUP','WITHDRAWAL'])}).safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({error:'Invalid transaction.'}); return; }
   const client = await pool.connect().catch(e => { next(e); return null; });
   if (!client) return;
   try {
     await client.query('BEGIN');
-    const wallet = (await client.query(
-      'SELECT w.* FROM wallets w JOIN users u ON u.id=w.user_id WHERE u.name=$1 FOR UPDATE OF w',
-      [role === 'customer' ? 'Demo Customer' : 'Demo Partner'])).rows[0];
-    if (!wallet) { await client.query('ROLLBACK'); res.status(404).json({ error: 'Demo wallet not found' }); return; }
+    const wallet = (await client.query('SELECT w.*,u.role FROM wallets w JOIN users u ON u.id=w.user_id WHERE w.id=$1 FOR UPDATE OF w',[req.params.id])).rows[0];
+    if (!wallet || (parsed.data.type === 'WITHDRAWAL' && wallet.role !== 'PARTNER')) {
+      await client.query('ROLLBACK'); res.status(404).json({error:'Wallet unavailable.'}); return;
+    }
     const amount = parsed.data.type === 'TOPUP' ? parsed.data.amount : -parsed.data.amount;
     const balance = wallet.balance + amount;
-    if (balance < wallet.locked_min) { await client.query('ROLLBACK'); res.status(409).json({ error: 'Amount exceeds available demo balance' }); return; }
-    await client.query('UPDATE wallets SET balance=$1 WHERE id=$2', [balance,wallet.id]);
-    await client.query('INSERT INTO wallet_transactions(wallet_id,type,amount,balance_after) VALUES ($1,$2,$3,$4)',
-      [wallet.id,parsed.data.type,amount,balance]);
-    await client.query('COMMIT'); res.json({ balance });
+    if (balance < wallet.locked_min) { await client.query('ROLLBACK'); res.status(409).json({error:'Insufficient available balance.'}); return; }
+    await client.query('UPDATE wallets SET balance=$1 WHERE id=$2',[balance,wallet.id]);
+    await client.query('INSERT INTO wallet_transactions(wallet_id,type,amount,balance_after) VALUES ($1,$2,$3,$4)',[wallet.id,parsed.data.type,amount,balance]);
+    await client.query('COMMIT'); res.json({balance});
   } catch (e) { await client.query('ROLLBACK'); next(e); }
   finally { client.release(); }
 });
@@ -268,8 +274,16 @@ api.get('/users', async (_req, res, next) => {
 api.post('/users', async (req, res, next) => {
   const parsed = z.object({ name: z.string().trim().min(1).max(150), role: z.enum(['SUPER_ADMIN','ADMIN','ONBOARDING_EXEC','CUSTOMER','PARTNER']) }).safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: 'Invalid user details' }); return; }
-  try { res.status(201).json((await pool.query('INSERT INTO users(name,role) VALUES ($1,$2) RETURNING id,name,role', [parsed.data.name,parsed.data.role])).rows[0]); }
-  catch (e) { next(e); }
+  const client = await pool.connect().catch(e => { next(e); return null; });
+  if (!client) return;
+  try {
+    await client.query('BEGIN');
+    const user = (await client.query('INSERT INTO users(name,role) VALUES ($1,$2) RETURNING id,name,role', [parsed.data.name,parsed.data.role])).rows[0];
+    if (['CUSTOMER','PARTNER'].includes(user.role))
+      await client.query('INSERT INTO wallets(user_id,balance,locked_min) VALUES ($1,0,$2)',[user.id,user.role==='PARTNER'?250:0]);
+    await client.query('COMMIT'); res.status(201).json(user);
+  } catch (e) { await client.query('ROLLBACK'); next(e); }
+  finally { client.release(); }
 });
 if (!process.env.VERCEL) {
   const webDirectory = fileURLToPath(new URL('../../web/dist/', import.meta.url));
@@ -284,3 +298,4 @@ if (!process.env.VERCEL) {
   server.listen(Number(process.env.PORT || 4000), process.env.HOST || '127.0.0.1', () => console.log('DriftMove API listening'));
 }
 export default app;
+

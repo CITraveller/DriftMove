@@ -1,0 +1,41 @@
+name: Build and test
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --prefix backend
+      - run: npm ci --prefix web
+      - run: npm run build --prefix backend
+      - run: npm test --prefix backend
+      - run: npm run build --prefix web
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.11.1
+      - run: gradle -p android-customer assembleDebug -PapiUrl="$API_URL"
+        env:
+          API_URL: ${{ vars.DRIFTMOVE_API_URL || 'https://drift-move.vercel.app/api/v1/' }}
+      - run: gradle -p android-partner assembleDebug -PapiUrl="$API_URL"
+        env:
+          API_URL: ${{ vars.DRIFTMOVE_API_URL || 'https://drift-move.vercel.app/api/v1/' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DriftMove-Customer-Test
+          path: android-customer/build/outputs/apk/debug/*.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DriftMove-Partner-Test
+          path: android-partner/build/outputs/apk/debug/*.apk

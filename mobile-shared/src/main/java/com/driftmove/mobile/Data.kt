@@ -49,10 +49,11 @@ class RemoteGeoProvider(private val api: DriftMoveApi) : GeoProvider {
         api.geoRoute(points.joinToString(";") { "${it.lng},${it.lat}" })
 }
 data class TripRequest(val vehicleTypeId: Long, val points: List<GeoPoint>, val stops: List<String>,
-    val payFromDemoWallet: Boolean = true, val goodsType: String = "", val pickupTime: String? = null)
+    val customerId: Long? = null, val payFromWallet: Boolean = false, val goodsType: String = "", val pickupTime: String? = null)
 data class TripWire(val id: Long, val vehicle: String?, val fare: Int, val status: String, val stops: List<String>?,
     @SerializedName("partner_id") val partnerId: Long? = null)
 data class PartnerRecord(val id: Long, val name: String,
+    @SerializedName("user_id") val userId: Long?,
     @SerializedName("vehicle_type_id") val vehicleTypeId: Long?,
     @SerializedName("vehicle_number") val vehicleNumber: String,
     @SerializedName("kyc_status") val status: String,
@@ -60,10 +61,12 @@ data class PartnerRecord(val id: Long, val name: String,
     @SerializedName("is_online") val online: Boolean,
     @SerializedName("nearby_only") val nearby: Boolean,
     @SerializedName("nearby_radius_km") val radiusKm: Int)
-data class PartnerRegistration(val name: String, val vehicleTypeId: Long, val vehicleNumber: String)
+data class PartnerRegistration(val name: String, val vehicleTypeId: Long, val vehicleNumber: String, val userId: Long? = null)
 data class Availability(val online: Boolean? = null, val nearby: Boolean? = null, val radiusKm: Int? = null, val point: GeoPoint? = null)
 data class TripStatus(val status: String)
-data class WalletRow(val role: String, val balance: Int)
+data class UserRow(val id: Long, val name: String, val role: String)
+data class WalletRow(val id: Long, @SerializedName("user_id") val userId: Long, val role: String, val balance: Int)
+data class WalletList(val testEnabled: Boolean, val rows: List<WalletRow>)
 data class WalletBalance(val balance: Int)
 data class WalletAction(val amount: Int, val type: String)
 data class Assignment(val partnerId: Long)
@@ -81,8 +84,9 @@ interface DriftMoveApi {
     @GET("trips") suspend fun trips(): List<TripWire>
     @POST("trips") suspend fun create(@Body request: TripRequest): TripWire
     @POST("trips/{id}/assign") suspend fun accept(@Path("id") id: Long, @Body assignment: Assignment): TripWire
-    @GET("demo/wallets") suspend fun wallets(): List<WalletRow>
-    @POST("demo/wallets/{role}") suspend fun walletAction(@Path("role") role: String, @Body action: WalletAction): WalletBalance
+    @GET("users") suspend fun users(): List<UserRow>
+    @GET("wallets") suspend fun wallets(): WalletList
+    @POST("wallets/{id}/test-transaction") suspend fun walletAction(@Path("id") id: Long, @Body action: WalletAction): WalletBalance
 }
 @Dao interface TripDao {
     @Query("SELECT * FROM trips ORDER BY id DESC") suspend fun all(): List<Trip>
@@ -117,10 +121,12 @@ class ApiProvider @javax.inject.Inject constructor(@ApplicationContext context: 
         prefs.edit().putString("server", if (base.endsWith("/api/v1")) "$base/" else "$base/api/v1/").apply()
         return true
     }
-    fun useDemo() { prefs.edit().remove("server").apply() }
     var partnerId: Long
         get() = prefs.getLong("partnerId", 0)
         set(value) { prefs.edit().putLong("partnerId", value).apply() }
+    var userId: Long
+        get() = prefs.getLong("userId", 0)
+        set(value) { prefs.edit().putLong("userId", value).apply() }
     fun api(): DriftMoveApi = Retrofit.Builder().baseUrl(url)
         .addConverterFactory(GsonConverterFactory.create()).build().create(DriftMoveApi::class.java)
 }

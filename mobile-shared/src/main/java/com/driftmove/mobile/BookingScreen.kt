@@ -21,7 +21,10 @@ import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.time.ZonedDateTime
+import java.util.Calendar
+import java.util.TimeZone
+import java.util.Locale
+import java.text.SimpleDateFormat
 
 @Composable
 fun LocationField(label: String, place: GeoPlace?, model: OperationsViewModel, bias: GeoPoint? = null, onPlace: (GeoPlace?) -> Unit) {
@@ -213,14 +216,18 @@ fun BookingContent(vehicles: List<Vehicle>, model: OperationsViewModel, prefill:
             FilterChip(selected = scheduled == null, onClick = { scheduled = null }, label = { Text("ASAP") })
             Spacer(Modifier.width(8.dp))
             FilterChip(selected = scheduled != null, onClick = {
-                val now = ZonedDateTime.now().plusHours(1)
+                val now = Calendar.getInstance().apply { add(Calendar.HOUR_OF_DAY, 1) }
                 DatePickerDialog(context, { _, year, month, day ->
                     TimePickerDialog(context, { _, hour, minute ->
-                        val time = now.withYear(year).withMonth(month + 1).withDayOfMonth(day)
-                            .withHour(hour).withMinute(minute).withSecond(0).withNano(0)
-                        scheduled = time.toInstant().toString()
-                    }, now.hour, now.minute, false).show()
-                }, now.year, now.monthValue - 1, now.dayOfMonth).show()
+                        val time = Calendar.getInstance().apply {
+                            set(year, month, day, hour, minute, 0)
+                            set(Calendar.MILLISECOND, 0)
+                        }
+                        val format = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
+                        format.timeZone = TimeZone.getTimeZone("UTC")
+                        scheduled = format.format(time.time)
+                    }, now.get(Calendar.HOUR_OF_DAY), now.get(Calendar.MINUTE), false).show()
+                }, now.get(Calendar.YEAR), now.get(Calendar.MONTH), now.get(Calendar.DAY_OF_MONTH)).show()
             }, label = { Text("Schedule") })
         }
         scheduled?.let { Text("Scheduled · $it") }

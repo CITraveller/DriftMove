@@ -10,12 +10,12 @@ android {
     compileSdk = 35
     defaultConfig {
         applicationId = "com.driftmove.partner"
-        minSdk = 26
+        minSdk = 24
         targetSdk = 35
         versionCode = 1
         versionName = "0.1"
         buildConfigField("String", "WORKSPACE", "\"Partner\"")
-        buildConfigField("String", "API_URL", '"' + providers.gradleProperty("apiUrl").orElse("https://example.invalid/api/v1/").get() + '"')
+        buildConfigField("String", "API_URL", '"' + providers.gradleProperty("apiUrl").orElse("https://drift-move.vercel.app/api/v1/").get() + '"')
         buildConfigField("String", "MAP_STYLE", '"' + providers.gradleProperty("mapStyle").orElse("").get() + '"')
     }
     sourceSets["main"].apply {

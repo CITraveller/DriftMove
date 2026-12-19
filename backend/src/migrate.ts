@@ -5,6 +5,7 @@ const dir = fileURLToPath(new URL('../migrations/', import.meta.url));
 try {
   await pool.query('CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz DEFAULT now())');
   for (const name of (await readdir(dir)).filter(n => n.endsWith('.sql')).sort()) {
+    if (name === '002_test_data.sql' && (process.env.VERCEL || process.env.INCLUDE_LOCAL_TEST_SEED !== 'true')) continue;
     const client = await pool.connect();
     try {
       await client.query('BEGIN');

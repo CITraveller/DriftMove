@@ -37,16 +37,17 @@ async function request(path, method='GET', body) {
 }
 async function loadApi() {
   const [tripRows,partnerRows,vehicleRows,walletRows,userRows,report]=await Promise.all([
-    request('/trips?limit=100'),request('/partners'),request('/vehicles'),request('/demo/wallets'),request('/users'),request('/reports/overview')
+    request('/trips?limit=100'),request('/partners'),request('/vehicles'),request('/wallets'),request('/users'),request('/reports/overview')
   ]);
   state.report=report;
   vehicles.splice(0,vehicles.length,...vehicleRows.map(v=>({id:Number(v.id),name:v.name,capacity:v.capacity_kg,size:v.dimensions,base:v.base_fare,rate:v.per_km_rate})));
   state.bookings=tripRows.map(t=>({id:Number(t.id),pickup:t.stops?.[0]||'',drop:t.stops?.at(-1)||'',stops:t.stops?.slice(1,-1)||[],time:t.pickup_time||'ASAP',vehicle:t.vehicle,partner:t.partner||'Unassigned',fare:t.fare,distance:Number(t.distance_km),status:statusNames[t.status]}));
-  state.partners=partnerRows.map(p=>({id:Number(p.id),name:p.name,vehicle:vehicles.find(v=>v.id===Number(p.vehicle_type_id))?.name||'',number:p.vehicle_number,status:statusNames[p.kyc_status]||'Pending',online:p.is_online}));
-  state.customerWallet=walletRows.find(w=>w.role==='CUSTOMER')?.balance||0;
-  state.partnerWallet=walletRows.find(w=>w.role==='PARTNER')?.balance||0;
+  state.partners=partnerRows.map(p=>({id:Number(p.id),userId:Number(p.user_id),name:p.name,vehicle:vehicles.find(v=>v.id===Number(p.vehicle_type_id))?.name||'',number:p.vehicle_number,status:statusNames[p.kyc_status]||'Pending',online:p.is_online}));
+  state.wallets=walletRows.rows;state.testWalletEnabled=walletRows.testEnabled;
+  state.customerWallet=state.wallets.find(w=>Number(w.user_id)===selectedCustomer)?.balance||0;
+  state.partnerWallet=state.wallets.find(w=>Number(w.user_id)===state.partners.find(p=>p.id===selectedPartner)?.userId)?.balance||0;
   const roleLabels={SUPER_ADMIN:'Super Admin',ADMIN:'Admin',ONBOARDING_EXEC:'Onboarding Executive',CUSTOMER:'Customer',PARTNER:'Partner'};
-  state.users=userRows.map(u=>({name:u.name,role:roleLabels[u.role]||u.role}));
+  state.users=userRows.map(u=>({id:Number(u.id),name:u.name,role:roleLabels[u.role]||u.role}));
   apiError='';
 }
 async function apiChange(path,method,body,message) {
@@ -59,6 +60,11 @@ try { state.theme=localStorage.getItem('driftmove-theme') || 'light'; } catch {}
 let view='Overview', workspace='Operations', filter='All', search='', modal=null, toastTimer;
 let pageOffset=0, pageRows=[], pageTotal=0, pageKey='', pageTimer;
 let selectedPartner=0;
+let selectedCustomer=0;
+function walletForWorkspace() {
+  const userId=workspace==='Partner' ? state.partners.find(p=>p.id===selectedPartner)?.userId : selectedCustomer;
+  return state.wallets?.find(w=>Number(w.user_id)===userId);
+}
 const pageSize=20;
 const statusValues={'Pending':'PENDING','Assigned':'ASSIGNED','In transit':'IN_TRANSIT','Completed':'COMPLETED','Cancelled':'CANCELLED'};
 function mapTrip(t) {
@@ -187,13 +193,14 @@ function operationsView() {
     `<section class="panel feature-card"><h2>Appearance</h2><p class="sub">Choose a workspace theme.</p><div class="tabs-inline">${btn('Light','light',state.theme==='light'?'primary':'secondary')}${btn('Dark','dark',state.theme==='dark'?'primary':'secondary')}</div></section>`;
 }
 function customerView() {
-  if(view==='Book') return heading('Book a trip','Choose a pickup and drop to plan your delivery.',btn('New booking','create','primary','plus'))+
+  const picker=`<div class="toolbar"><label>Customer account <select id="customer-select"><option value="">Select account</option>${state.users.filter(u=>u.role==='Customer').map(u=>`<option value="${u.id}" ${u.id===selectedCustomer?'selected':''}>${escapeHtml(u.name)}</option>`).join('')}</select></label></div>`;
+  if(view==='Book') return heading('Book a trip','Choose a pickup and drop to plan your delivery.',btn('New booking','create','primary','plus'))+picker+
     `<section class="hero"><div class="hero-copy"><div class="hero-kicker">${icon('pin')} Delivery booking</div><h2>Where are we moving?</h2><p>Book a vehicle for your next delivery.</p></div><img class="hero-art" src="/fleet-art.svg" alt=""></section>
     <section class="panel feature-card"><h2>Available vehicles</h2><p class="sub">Select a vehicle to start your booking.</p><img class="vehicle-photo" src="/assets/vehicles.png" alt="DriftMove delivery vehicles"><div class="cards-grid" style="margin-top:15px">${vehicles.map((v,i)=>`<div class="metric"><h3>${v.name}</h3><p class="sub">${v.capacity} kg · ${v.size}</p><button class="text-btn" data-vehicle="${i}">Book vehicle ${icon('arrow')}</button></div>`).join('')}</div></section>`;
   if(view==='Trips') return heading('My trips','Track and review your bookings.')+`<section class="panel">${bookingTable(state.bookings)}</section>`;
   if(view==='Wallet') return heading('My wallet','Manage your booking balance.')+
     `<section class="hero"><div class="hero-copy"><div class="hero-kicker">${icon('wallet')} Available balance</div><h2>${money(state.customerWallet)}</h2><p>Customer wallet</p></div></section><section class="panel feature-card"><h2>Wallet actions</h2><p class="sub">Add demo balance for bookings. Customer withdrawals are unavailable.</p>${btn('Add money','topup','primary','plus')}</section>`;
-  return heading('Customer profile','Your DriftMove account overview.')+`<section class="panel feature-card"><h2>Customer workspace</h2><p class="sub">Account selection is not connected.</p></section>`;
+  return heading('Customer profile','Your DriftMove account overview.')+picker;
 }
 function partnerView() {
   const selected=state.partners.find(p=>p.id===selectedPartner);
@@ -235,6 +242,7 @@ function dialog(title,body,actions='') {
 }
 function createBooking(index=2) {
   dialog('Create booking',`<form id="booking-form" class="form-grid">
+    <label>Customer account<select name="customer" ${workspace==='Customer'?'required':''}><option value="">Select account</option>${state.users.filter(u=>u.role==='Customer').map(u=>`<option value="${u.id}" ${u.id===selectedCustomer?'selected':''}>${escapeHtml(u.name)}</option>`).join('')}</select></label>
     <label>Pickup address<input name="pickup" data-geo autocomplete="off" required placeholder="Search pickup"></label>
     <label>Drop address<input name="drop" data-geo autocomplete="off" required placeholder="Search drop"></label>
     <label>Vehicle<select name="vehicle">${vehicles.map((v,i)=>`<option value="${i}" ${i===index?'selected':''}>${v.name} · ${v.capacity} kg</option>`).join('')}</select></label>
@@ -386,6 +394,7 @@ document.addEventListener('input',e=>{
   }
 });
 document.addEventListener('change',e=>{
+  if(e.target.id==='customer-select'){selectedCustomer=Number(e.target.value);loadApi().then(render).catch(()=>toast('Account unavailable'));}
   if(e.target.id==='partner-select'){selectedPartner=Number(e.target.value);render();}
   if(e.target.id==='filter'){filter=e.target.value;pageOffset=0;render();}
   if(e.target.id==='nearby'){state.nearby=e.target.checked;save();toast('Nearby preference saved');}
@@ -399,11 +408,12 @@ document.addEventListener('submit',async e=>{
     const pickup=String(f.get('pickup')).trim(),drop=String(f.get('drop')).trim(),fare=fareFor(v,distance,stops);
     const addresses=[pickup,...Array.from({length:stops},(_,i)=>String(f.get('stop-'+i)||'').trim()),drop];
     if(!pickup||!drop){toast('Enter both addresses');return;}
+    if(workspace==='Customer'&&!state.testWalletEnabled){toast('Test wallet payments are unavailable');return;}
     if(workspace==='Customer'&&state.customerWallet<fare){toast('Add wallet balance before booking');return;}
     if(apiMode){
       const points=selectedPoints(form);
       if(!points || !distance){toast('Select each location and wait for the driving route');return;}
-      const ok=await apiChange('/trips','POST',{vehicleTypeId:v.id,points,stops:addresses,payFromDemoWallet:workspace==='Customer',...(f.get('scheduled')?{pickupTime:new Date(String(f.get('scheduled'))).toISOString()}:{})},'Booking created');
+      const ok=await apiChange('/trips','POST',{vehicleTypeId:v.id,points,stops:addresses,customerId:Number(f.get('customer'))||undefined,payFromWallet:workspace==='Customer',...(f.get('scheduled')?{pickupTime:new Date(String(f.get('scheduled'))).toISOString()}:{})},'Booking created');
       if(ok&&workspace==='Customer'){save();changeView('Trips');}
       return;
     }
@@ -423,11 +433,11 @@ document.addEventListener('submit',async e=>{
     }
     state.users.push({name:String(f.get('name')).trim(),role:f.get('role')});persistRender('User added');
   } else if(form.id==='topup-form'){
-    if(apiMode){await apiChange('/demo/wallets/'+(workspace==='Partner'?'partner':'customer'),'POST',{amount:Number(f.get('amount')),type:'TOPUP'},'Demo balance added');return;}
+    if(apiMode){const wallet=walletForWorkspace();if(!wallet){toast('Select an account first');return;} await apiChange('/wallets/'+wallet.id+'/test-transaction','POST',{amount:Number(f.get('amount')),type:'TOPUP'},'Test balance added');return;}
     const key=workspace==='Partner'?'partnerWallet':'customerWallet';state[key]+=Number(f.get('amount'));persistRender('Demo balance added');
   } else if(form.id==='cashout-form'){
     const amount=Number(f.get('amount'));if(amount>state.partnerWallet-250)return;
-    if(apiMode){await apiChange('/demo/wallets/partner','POST',{amount,type:'WITHDRAWAL'},'Demo cashout recorded');return;}
+    if(apiMode){const wallet=walletForWorkspace();if(!wallet){toast('Select an account first');return;} await apiChange('/wallets/'+wallet.id+'/test-transaction','POST',{amount,type:'WITHDRAWAL'},'Test cashout recorded');return;}
     state.partnerWallet-=amount;persistRender('Demo cashout recorded');
   }
 });
@@ -451,5 +461,7 @@ export function start(renderSurface) {
     },15000);
   }
 }
+
+
 
 

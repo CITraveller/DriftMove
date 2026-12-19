@@ -210,11 +210,25 @@ private fun DriftScreen(model: OperationsViewModel) {
                 }
                 "Account", "Profile" -> {
                     Text(if (partner) "Profile" else "Account", style = MaterialTheme.typography.headlineMedium)
+                    var accountMenu by remember { mutableStateOf(false) }
+                    Box {
+                        OutlinedButton(onClick = { accountMenu = true }) {
+                            Text(state.users.find { it.id == state.userId }?.name ?: "Select test account")
+                        }
+                        DropdownMenu(accountMenu, { accountMenu = false }) {
+                            state.users.forEach { user ->
+                                DropdownMenuItem(text = { Text(user.name) }, onClick = {
+                                    model.selectUser(user.id); accountMenu = false
+                                })
+                            }
+                        }
+                    }
+                    if (state.users.isEmpty()) Text("Create an account in the operations console first.")
                     if (partner) PartnerOnboarding(model, state)
                     Surface(color = colors.surface, shape = MaterialTheme.shapes.large) {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("DriftMove ${BuildConfig.WORKSPACE}", style = MaterialTheme.typography.titleLarge)
-                            Text(if (state.demo) "Local demo mode" else "Connected to test server")
+                            Text("API server")
                             var server by remember(state.server) { mutableStateOf(state.server) }
                             OutlinedTextField(server, { server = it }, label = { Text("Test server address") }, singleLine = true)
                             Button(onClick = { model.connect(server) }) { Text("Connect") }
