@@ -3,5 +3,11 @@
   "framework": null,
   "installCommand": "npm ci --prefix backend && npm ci --prefix web",
   "buildCommand": "node scripts/vercel-build.mjs",
+  "functions": {
+    "api/index.js": { "includeFiles": "backend/dist/**" }
+  },
+  "rewrites": [
+    { "source": "/api/v1/:path*", "destination": "/api/index?route=:path*" }
+  ],
   "outputDirectory": "web/dist"
 }
