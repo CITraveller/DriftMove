@@ -1,0 +1,118 @@
+openapi: 3.0.3
+info:
+  title: DriftMove local API
+  version: 0.1.0
+servers:
+  - url: http://127.0.0.1:4000/api/v1
+paths:
+  /health:
+    get:
+      responses:
+        '200':
+          description: API process is running
+  /vehicles:
+    get:
+      responses:
+        '200':
+          description: Active vehicle types
+  /trips:
+    get:
+      parameters:
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 100 }
+        - in: query
+          name: offset
+          schema: { type: integer, minimum: 0 }
+      responses:
+        '200':
+          description: Trips with vehicle, partner and ordered stops
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [vehicleTypeId, distanceKm, stops]
+              properties:
+                vehicleTypeId: { type: integer }
+                distanceKm: { type: number, minimum: 0.01, maximum: 2000 }
+                stops:
+                  type: array
+                  minItems: 2
+                  maxItems: 7
+                  items: { type: string }
+                pickupTime: { type: string, format: date-time }
+      responses:
+        '201': { description: Trip created }
+        '400': { description: Invalid booking }
+  /trips/{id}/assign:
+    post:
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                partnerId: { type: integer }
+      responses:
+        '200': { description: Trip assigned }
+        '409': { description: Trip or partner unavailable }
+  /trips/{id}/status:
+    patch:
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status: { type: string, enum: [IN_TRANSIT, COMPLETED, CANCELLED] }
+      responses:
+        '200': { description: Trip updated }
+        '409': { description: Transition unavailable }
+  /partners:
+    get:
+      responses:
+        '200': { description: Partner list }
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, vehicleTypeId, vehicleNumber]
+              properties:
+                name: { type: string }
+                vehicleTypeId: { type: integer }
+                vehicleNumber: { type: string }
+      responses:
+        '201': { description: Partner submitted for review }
+  /partners/{id}/review:
+    patch:
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status: { type: string, enum: [APPROVED, REJECTED] }
+                reason: { type: string }
+      responses:
+        '200': { description: Review recorded }
+        '404': { description: Review not found }

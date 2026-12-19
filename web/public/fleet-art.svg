@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 200" fill="none">
+  <defs>
+    <linearGradient id="box" x1="200" y1="20" x2="340" y2="150" gradientUnits="userSpaceOnUse"><stop stop-color="#fff7ed"/><stop offset="1" stop-color="#f3c5a2"/></linearGradient>
+    <linearGradient id="cab" x1="90" y1="70" x2="180" y2="155" gradientUnits="userSpaceOnUse"><stop stop-color="#fff9ee"/><stop offset="1" stop-color="#f4b785"/></linearGradient>
+    <linearGradient id="glass" x1="110" y1="80" x2="155" y2="115" gradientUnits="userSpaceOnUse"><stop stop-color="#6a737c"/><stop offset="1" stop-color="#303943"/></linearGradient>
+    <pattern id="rib" width="12" height="12" patternUnits="userSpaceOnUse"><path d="M1 0v12" stroke="#c88d68" stroke-opacity=".35" stroke-width="2"/></pattern>
+  </defs>
+  <ellipse cx="248" cy="174" rx="191" ry="13" fill="#8c3816" opacity=".28"/>
+  <path d="M163 48 330 26 397 48 232 73Z" fill="#fff2dc"/>
+  <path d="M232 73 397 48v87l-165 29Z" fill="url(#box)"/>
+  <path d="M232 73 397 48v87l-165 29Z" fill="url(#rib)"/>
+  <path d="M163 48 232 73v91l-69-25Z" fill="#dcaa87"/>
+  <path d="m234 77 159-24v77l-159 29Z" stroke="#fff4e1" stroke-width="2"/>
+  <path d="m94 128 18-39q3-8 13-10l40-8 43 16 23 39-1 29-61 17-72-24Z" fill="url(#cab)"/>
+  <path d="m113 91 48-10 26 10-14 27-70 12Z" fill="#fff0d9"/>
+  <path d="m120 94 39-8-11 27-39 9Z" fill="url(#glass)"/>
+  <path d="m166 87 25 8 17 25-49-8Z" fill="url(#glass)"/>
+  <path d="m99 131 56-12 16 7-5 24-70-5Z" fill="#e5a775"/>
+  <path d="m101 133 32-7-2 8-33 7Z" fill="#fff8e2"/>
+  <path d="m97 145 65 8 65-16v15l-62 20-68-19Z" fill="#56504c"/>
+  <path d="m180 118 29 7-3 10-27-6Z" fill="#d99060"/>
+  <path d="m209 124 15 5" stroke="#bd7952" stroke-width="3"/>
+  <path d="m115 111-9-2-5 8 9 2" fill="#55443d"/>
+  <g fill="#303238"><ellipse cx="147" cy="157" rx="18" ry="23" transform="rotate(-12 147 157)"/><ellipse cx="346" cy="142" rx="19" ry="23" transform="rotate(-12 346 142)"/></g>
+  <g fill="#b7b6b0" stroke="#686965" stroke-width="3"><ellipse cx="147" cy="157" rx="9" ry="13"/><ellipse cx="346" cy="142" rx="10" ry="13"/></g>
+  <g fill="#555650"><circle cx="147" cy="157" r="4"/><circle cx="346" cy="142" r="4"/></g>
+  <path d="m255 103 53-8" stroke="#c98150" stroke-width="3" stroke-linecap="round"/>
+  <path d="m255 110 37-6" stroke="#c98150" stroke-width="2" stroke-linecap="round"/>
+</svg>

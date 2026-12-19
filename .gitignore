@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.env
+.gradle/
+.kotlin/
+build/
+local.properties
+*.iml
+backend/data/
+.tools/
+web-server*.log
