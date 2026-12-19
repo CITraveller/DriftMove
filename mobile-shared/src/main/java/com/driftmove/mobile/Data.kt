@@ -13,6 +13,7 @@ import retrofit2.converter.gson.GsonConverterFactory
 import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.POST
+import retrofit2.http.PATCH
 import retrofit2.http.Path
 import retrofit2.http.Query as HttpQuery
 import javax.inject.Singleton
@@ -49,12 +50,29 @@ class RemoteGeoProvider(private val api: DriftMoveApi) : GeoProvider {
 }
 data class TripRequest(val vehicleTypeId: Long, val points: List<GeoPoint>, val stops: List<String>,
     val payFromDemoWallet: Boolean = true, val goodsType: String = "", val pickupTime: String? = null)
-data class TripWire(val id: Long, val vehicle: String?, val fare: Int, val status: String, val stops: List<String>?)
+data class TripWire(val id: Long, val vehicle: String?, val fare: Int, val status: String, val stops: List<String>?,
+    @SerializedName("partner_id") val partnerId: Long? = null)
+data class PartnerRecord(val id: Long, val name: String,
+    @SerializedName("vehicle_type_id") val vehicleTypeId: Long?,
+    @SerializedName("vehicle_number") val vehicleNumber: String,
+    @SerializedName("kyc_status") val status: String,
+    @SerializedName("reject_reason") val rejectReason: String?,
+    @SerializedName("is_online") val online: Boolean,
+    @SerializedName("nearby_only") val nearby: Boolean,
+    @SerializedName("nearby_radius_km") val radiusKm: Int)
+data class PartnerRegistration(val name: String, val vehicleTypeId: Long, val vehicleNumber: String)
+data class Availability(val online: Boolean? = null, val nearby: Boolean? = null, val radiusKm: Int? = null, val point: GeoPoint? = null)
+data class TripStatus(val status: String)
 data class WalletRow(val role: String, val balance: Int)
 data class WalletBalance(val balance: Int)
 data class WalletAction(val amount: Int, val type: String)
 data class Assignment(val partnerId: Long)
 interface DriftMoveApi {
+    @GET("partners") suspend fun partners(): List<PartnerRecord>
+    @POST("partners") suspend fun registerPartner(@Body request: PartnerRegistration): PartnerRecord
+    @PATCH("partners/{id}/availability") suspend fun availability(@Path("id") id: Long, @Body request: Availability): PartnerRecord
+    @GET("partners/{id}/pickups") suspend fun pickups(@Path("id") id: Long): List<TripWire>
+    @PATCH("trips/{id}/status") suspend fun status(@Path("id") id: Long, @Body request: TripStatus): TripWire
     @GET("geo/search") suspend fun geoSearch(@HttpQuery("q") query: String, @HttpQuery("submitted") submitted: Int,
         @HttpQuery("lat") lat: Double?, @HttpQuery("lng") lng: Double?): List<GeoPlace>
     @GET("geo/reverse") suspend fun geoReverse(@HttpQuery("lat") lat: Double, @HttpQuery("lng") lng: Double): GeoPlace?
@@ -100,6 +118,9 @@ class ApiProvider @javax.inject.Inject constructor(@ApplicationContext context: 
         return true
     }
     fun useDemo() { prefs.edit().remove("server").apply() }
+    var partnerId: Long
+        get() = prefs.getLong("partnerId", 0)
+        set(value) { prefs.edit().putLong("partnerId", value).apply() }
     fun api(): DriftMoveApi = Retrofit.Builder().baseUrl(url)
         .addConverterFactory(GsonConverterFactory.create()).build().create(DriftMoveApi::class.java)
 }

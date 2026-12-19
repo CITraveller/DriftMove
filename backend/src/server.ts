@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { pool } from './db.js';
 import { calculateFare } from './domain.js';
 import { geo, submittedSearch, validPoint, type Point } from './geo.js';
+import { distanceKm } from './geo-core.js';
 
 const app = express();
 const server = createServer(app);
@@ -135,6 +136,35 @@ api.patch('/partners/:id/review', async (req, res, next) => {
     const r = await pool.query("UPDATE partners SET kyc_status=$1,reject_reason=$2 WHERE id=$3 AND kyc_status='UNDER_REVIEW' RETURNING *", [parsed.data.status,parsed.data.reason ?? null,req.params.id]);
     if (!r.rowCount) { res.status(404).json({ error: 'Review not found' }); return; }
     res.json(r.rows[0]);
+  } catch (e) { next(e); }
+});
+api.patch('/partners/:id/availability', async (req, res, next) => {
+  const input = z.object({
+    online: z.boolean().optional(), nearby: z.boolean().optional(),
+    radiusKm: z.union([z.literal(3),z.literal(5),z.literal(10)]).optional(),
+    point: pointSchema.optional()
+  }).safeParse(req.body);
+  if (!input.success) { res.status(400).json({ error: 'Invalid availability.' }); return; }
+  const v = input.data;
+  try {
+    const result = await pool.query(
+      'UPDATE partners SET is_online=COALESCE($1,is_online), nearby_only=COALESCE($2,nearby_only), nearby_radius_km=COALESCE($3,nearby_radius_km), last_lat=COALESCE($4,last_lat), last_lng=COALESCE($5,last_lng), location_updated_at=CASE WHEN $4::double precision IS NULL THEN location_updated_at ELSE now() END WHERE id=$6 RETURNING *',
+      [v.online ?? null,v.nearby ?? null,v.radiusKm ?? null,v.point?.lat ?? null,v.point?.lng ?? null,req.params.id]);
+    if (!result.rowCount) { res.status(404).json({ error: 'Partner not found.' }); return; }
+    res.json(result.rows[0]);
+  } catch (e) { next(e); }
+});
+api.get('/partners/:id/pickups', async (req, res, next) => {
+  try {
+    const partner = (await pool.query('SELECT * FROM partners WHERE id=$1',[req.params.id])).rows[0];
+    if (!partner || !partner.is_online || partner.kyc_status !== 'APPROVED') { res.json([]); return; }
+    const rows = (await pool.query(
+      "SELECT t.*, v.name AS vehicle, (SELECT json_agg(s.address ORDER BY s.sequence) FROM trip_stops s WHERE s.trip_id=t.id) AS stops, (SELECT json_build_object('lat',s.lat,'lng',s.lng) FROM trip_stops s WHERE s.trip_id=t.id ORDER BY s.sequence LIMIT 1) AS pickup_point FROM trips t JOIN vehicle_types v ON v.id=t.vehicle_type_id WHERE t.status='PENDING' AND t.vehicle_type_id=$1 ORDER BY t.id DESC LIMIT 100",
+      [partner.vehicle_type_id])).rows;
+    if (!partner.nearby_only) { res.json(rows); return; }
+    if (partner.last_lat == null || partner.last_lng == null) { res.json([]); return; }
+    res.json(rows.filter(t => t.pickup_point?.lat != null && t.pickup_point?.lng != null &&
+      distanceKm({lat:partner.last_lat,lng:partner.last_lng},t.pickup_point) <= partner.nearby_radius_km));
   } catch (e) { next(e); }
 });
 api.post('/trips/:id/assign', async (req, res, next) => {

@@ -21,7 +21,11 @@ data class MobileState(
     val server: String = "",
     val recent: List<GeoPlace> = emptyList(),
     val saved: List<SavedPlace> = emptyList(),
-    val bookingCreated: Boolean = false
+    val bookingCreated: Boolean = false,
+    val partnerRecord: PartnerRecord? = null,
+    val pickups: List<Trip> = emptyList(),
+    val assignedIds: Set<Long> = emptySet(),
+    val radiusKm: Int = 5
 )
 @HiltViewModel
 class OperationsViewModel @Inject constructor(
@@ -77,9 +81,16 @@ class OperationsViewModel @Inject constructor(
             val api = provider.api()
             val vehicles = api.vehicles()
             database.vehicles().put(vehicles)
-            val trips = api.trips().map { Trip(it.id, it.vehicle, it.fare, it.status, it.stops?.joinToString(" → ") ?: "") }
+            val wire = api.trips()
+            val trips = wire.map { Trip(it.id, it.vehicle, it.fare, it.status, it.stops?.joinToString(" → ") ?: "") }
+            val record = if (partner && provider.partnerId > 0) api.partners().find { it.id == provider.partnerId } else null
+            val pickups = if (record != null && record.online) api.pickups(record.id).map {
+                Trip(it.id, it.vehicle, it.fare, it.status, it.stops?.joinToString(" → ") ?: "")
+            } else emptyList()
             val balance = api.wallets().find { it.role == if (partner) "PARTNER" else "CUSTOMER" }?.balance ?: 0
-            mutable.update { it.copy(vehicles = vehicles, trips = trips, loading = false, balance = balance) }
+            mutable.update { it.copy(vehicles = vehicles, trips = trips, loading = false, balance = balance,
+                partnerRecord = record, pickups = pickups, assignedIds = wire.filter { t -> record != null && t.partnerId == record.id }.map { t -> t.id }.toSet(),
+                duty = record?.online ?: false, nearby = record?.nearby ?: true, radiusKm = record?.radiusKm ?: 5) }
         } catch (_: Exception) {
             mutable.update { it.copy(loading = false, message = "Cannot reach the DriftMove API. Check the configured API address.") }
         }
@@ -125,6 +136,38 @@ class OperationsViewModel @Inject constructor(
     }
     fun duty(value: Boolean) { mutable.update { it.copy(duty = value) } }
     fun nearby(value: Boolean) { mutable.update { it.copy(nearby = value) } }
+    fun registerPartner(name: String, vehicle: Long, number: String) = viewModelScope.launch {
+        try {
+            val record = provider.api().registerPartner(PartnerRegistration(name, vehicle, number))
+            provider.partnerId = record.id
+            refresh()
+        } catch (_: Exception) { mutable.update { it.copy(message = "Partner registration could not be submitted.") } }
+    }
+    fun availability(change: Availability) = viewModelScope.launch {
+        val id = mutable.value.partnerRecord?.id ?: return@launch
+        try {
+            val record = provider.api().availability(id, change)
+            val pickups = if (record.online) provider.api().pickups(id).map {
+                Trip(it.id,it.vehicle,it.fare,it.status,it.stops?.joinToString(" → ") ?: "")
+            } else emptyList()
+            mutable.update { it.copy(partnerRecord = record, duty = record.online, nearby = record.nearby,
+                radiusKm = record.radiusKm, pickups = pickups) }
+        } catch (_: Exception) { mutable.update { it.copy(message = "Availability could not be updated.") } }
+    }
+    fun updateTrip(id: Long, status: String) = viewModelScope.launch {
+        try { provider.api().status(id, TripStatus(status)); refresh() }
+        catch (_: Exception) { mutable.update { it.copy(message = "Trip status could not be updated.") } }
+    }
+    fun refreshPickups() = viewModelScope.launch {
+        val record = mutable.value.partnerRecord ?: return@launch
+        if (!record.online) return@launch
+        try {
+            val rows = provider.api().pickups(record.id).map {
+                Trip(it.id,it.vehicle,it.fare,it.status,it.stops?.joinToString(" → ") ?: "")
+            }
+            mutable.update { it.copy(pickups = rows) }
+        } catch (_: Exception) { /* Keep the last successful list. */ }
+    }
     fun connect(url: String) {
         if (provider.setUrl(url)) refresh()
         else mutable.update { it.copy(message = "Enter a valid HTTPS server address.") }

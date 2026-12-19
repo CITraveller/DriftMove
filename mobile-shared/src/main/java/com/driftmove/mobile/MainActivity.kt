@@ -63,6 +63,10 @@ private fun DriftScreen(model: OperationsViewModel) {
         }
     }
     val colors = MaterialTheme.colorScheme
+    if (partner) {
+        PartnerLocationUpdates(model, state)
+        IncomingPickup(model, state)
+    }
     Scaffold(
         containerColor = colors.background,
         topBar = {
@@ -145,7 +149,7 @@ private fun DriftScreen(model: OperationsViewModel) {
                             FilterChip(selected = filter == it, onClick = { filter = it }, label = { Text(it) })
                         }
                     }
-                    val rows = state.trips.filter {
+                    val rows = state.trips.filter { !partner || it.id in state.assignedIds }.filter {
                         when (filter) {
                             "Completed" -> it.status == "COMPLETED"
                             "Cancelled" -> it.status == "CANCELLED"
@@ -153,30 +157,19 @@ private fun DriftScreen(model: OperationsViewModel) {
                         }
                     }
                     if (rows.isEmpty()) EmptyState("No orders here yet")
-                    rows.forEach { TripCard(it) }
+                    rows.forEach {
+                        TripCard(it)
+                        if (partner) PartnerTripActions(it, model)
+                    }
                 }
                 "Pickup" -> {
                     Text("Available pickups", style = MaterialTheme.typography.headlineMedium)
-                    Surface(color = colors.surface, shape = MaterialTheme.shapes.large) {
-                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("On duty", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                                Switch(state.duty, { model.duty(it) })
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("Nearby trips", Modifier.weight(1f))
-                                Switch(state.nearby, { model.nearby(it) })
-                            }
-                        }
-                    }
-                    var partnerId by rememberSaveable { mutableStateOf("") }
-                    OutlinedTextField(partnerId, { partnerId = it }, label = { Text("Partner ID") }, singleLine = true)
-                    val available = state.trips.filter { it.status == "PENDING" }
-                    if (available.isEmpty() || !state.duty) EmptyState("No available pickups")
-                    if (state.duty) available.forEach { trip ->
+                    PartnerAvailability(model, state)
+                    if (state.partnerRecord == null) EmptyState("Complete registration in Profile to receive pickups.")
+                    if (state.pickups.isEmpty() || !state.duty) EmptyState("No available pickups")
+                    if (state.duty) state.pickups.forEach { trip ->
                         TripCard(trip)
-                        Button(onClick = { partnerId.toLongOrNull()?.let { model.accept(trip.id, it) } },
-                            enabled = (partnerId.toLongOrNull() ?: 0) > 0) { Text("Accept trip") }
+                        Button(onClick = { state.partnerRecord?.let { model.accept(trip.id, it.id) } }) { Text("Accept trip") }
                     }
                 }
                 "Coins" -> {
@@ -210,10 +203,14 @@ private fun DriftScreen(model: OperationsViewModel) {
                 }
                 "Mission" -> {
                     Text("Missions", style = MaterialTheme.typography.headlineMedium)
-                    EmptyState("No missions available")
+                    val completed = state.trips.count { it.id in state.assignedIds && it.status == "COMPLETED" }
+                    Text("Completed deliveries · $completed")
+                    LinearProgressIndicator(progress = { if (completed > 0) 1f else 0f }, modifier = Modifier.fillMaxWidth())
+                    Text(if (completed > 0) "First delivery completed" else "Complete your first delivery")
                 }
                 "Account", "Profile" -> {
                     Text(if (partner) "Profile" else "Account", style = MaterialTheme.typography.headlineMedium)
+                    if (partner) PartnerOnboarding(model, state)
                     Surface(color = colors.surface, shape = MaterialTheme.shapes.large) {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("DriftMove ${BuildConfig.WORKSPACE}", style = MaterialTheme.typography.titleLarge)
