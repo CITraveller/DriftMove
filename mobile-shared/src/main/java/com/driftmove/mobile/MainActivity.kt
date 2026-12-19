@@ -20,6 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.delay
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -72,8 +73,8 @@ private fun DriftScreen(model: OperationsViewModel) {
             }
             if (booking) {
                 TextButton(onClick = { booking = false }) { Text("← Back") }
-                BookingContent(state.vehicles) { id, distance, stops ->
-                    model.book(id, distance, stops)
+                BookingContent(state.vehicles, model) { id, points, stops ->
+                    model.book(id, points, stops)
                     booking = false
                     tab = "Orders"
                 }
@@ -191,7 +192,7 @@ private fun DriftScreen(model: OperationsViewModel) {
 }
 
 @Composable
-private fun EmptyState(label: String) {
+fun EmptyState(label: String) {
     Surface(color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.large) {
         Text(label, Modifier.fillMaxWidth().padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -213,7 +214,7 @@ private fun TripCard(trip: Trip) {
 }
 
 @Composable
-private fun VehicleRow(vehicle: Vehicle, selected: Boolean, onClick: () -> Unit) {
+fun VehicleRow(vehicle: Vehicle, selected: Boolean, onClick: () -> Unit) {
     Surface(onClick = onClick, color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
         shape = MaterialTheme.shapes.large, tonalElevation = 1.dp) {
         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
@@ -228,56 +229,4 @@ private fun VehicleRow(vehicle: Vehicle, selected: Boolean, onClick: () -> Unit)
     }
 }
 
-@Composable
-private fun BookingContent(vehicles: List<Vehicle>, onBook: (Long, Double, List<String>) -> Unit) {
-    var pickup by rememberSaveable { mutableStateOf("") }
-    var drop by rememberSaveable { mutableStateOf("") }
-    var distance by rememberSaveable { mutableStateOf("") }
-    var stop by rememberSaveable { mutableStateOf("") }
-    var showStop by rememberSaveable { mutableStateOf(false) }
-    var selected by remember(vehicles) { mutableStateOf(vehicles.firstOrNull()) }
-    var review by rememberSaveable { mutableStateOf(false) }
-    val km = distance.toDoubleOrNull() ?: 0.0
-    val vehicle = selected
-    val fare = if (vehicle != null) vehicle.baseFare + maxOf(0.0, km - vehicle.baseKm) * vehicle.perKmRate +
-        if (showStop && stop.isNotBlank()) 60 else 0 else 0.0
-    if (review && vehicle != null) {
-        Text("Review booking", style = MaterialTheme.typography.headlineMedium)
-        VehicleRow(vehicle, true) {}
-        Surface(color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.large) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Pickup · $pickup")
-                if (showStop && stop.isNotBlank()) Text("Stop · $stop")
-                Text("Drop · $drop")
-                Text("Distance · $km km")
-                HorizontalDivider()
-                Text("Estimated fare · ₹${fare.toInt()}", style = MaterialTheme.typography.titleLarge)
-            }
-        }
-        Button(onClick = {
-            onBook(vehicle.id, km, listOf(pickup) + (if (showStop && stop.isNotBlank()) listOf(stop) else emptyList()) + listOf(drop))
-        }, modifier = Modifier.fillMaxWidth()) { Text("Confirm booking") }
-        TextButton(onClick = { review = false }) { Text("Edit details") }
-    } else {
-        Text("Book a trip", style = MaterialTheme.typography.headlineMedium)
-        Surface(color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.large) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(pickup, { pickup = it }, label = { Text("Pickup address") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(drop, { drop = it }, label = { Text("Drop address") }, modifier = Modifier.fillMaxWidth())
-                TextButton(onClick = { val previous = pickup; pickup = drop; drop = previous }) { Text("Swap locations") }
-                if (showStop) OutlinedTextField(stop, { stop = it }, label = { Text("Additional stop") }, modifier = Modifier.fillMaxWidth())
-                else TextButton(onClick = { showStop = true }) { Text("+ Add stop") }
-                OutlinedTextField(distance, { distance = it }, label = { Text("Distance in km") }, modifier = Modifier.fillMaxWidth())
-            }
-        }
-        Text("Select vehicle", style = MaterialTheme.typography.titleLarge)
-        if (vehicles.isEmpty()) EmptyState("Vehicle list unavailable")
-        vehicles.forEach { VehicleRow(it, it == selected) { selected = it } }
-        if (vehicle != null) {
-            Text("Estimated fare · ₹${fare.toInt()}", style = MaterialTheme.typography.titleLarge)
-            Button(onClick = { review = true }, enabled = pickup.isNotBlank() && drop.isNotBlank() && km > 0,
-                modifier = Modifier.fillMaxWidth()) { Text("Review booking") }
-        }
-    }
-}
 

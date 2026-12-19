@@ -16,6 +16,7 @@ android {
         versionName = "0.1"
         buildConfigField("String", "WORKSPACE", "\"Customer\"")
         buildConfigField("String", "API_URL", '"' + providers.gradleProperty("apiUrl").orElse("https://example.invalid/api/v1/").get() + '"')
+        buildConfigField("String", "MAP_STYLE", '"' + providers.gradleProperty("mapStyle").orElse("").get() + '"')
     }
     sourceSets["main"].apply {
         manifest.srcFile("../mobile-shared/src/main/AndroidManifest.xml")
@@ -41,6 +42,8 @@ dependencies {
     implementation("com.squareup.retrofit2:converter-gson:2.11.0")
     implementation("androidx.room:room-runtime:2.6.1")
     implementation("androidx.room:room-ktx:2.6.1")
+    implementation("org.maplibre.gl:android-sdk:11.11.0")
+    implementation("com.google.android.gms:play-services-location:21.3.0")
     kapt("androidx.room:room-compiler:2.6.1")
 }
 kapt { correctErrorTypes = true }

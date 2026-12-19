@@ -66,9 +66,20 @@ class OperationsViewModel @Inject constructor(
             mutable.update { it.copy(loading = false, message = "Cannot reach the DriftMove API. Check the configured API address.") }
         }
     }
-    fun book(vehicle: Long, distance: Double, addresses: List<String>) = viewModelScope.launch {
+    suspend fun searchPlaces(query: String, submitted: Boolean = false, bias: GeoPoint? = null): List<GeoPlace>? =
+        runCatching { RemoteGeoProvider(provider.api()).search(query, submitted, bias) }.getOrNull()
+    suspend fun route(points: List<GeoPoint>): GeoRoute? =
+        runCatching { RemoteGeoProvider(provider.api()).route(points) }.getOrNull()
+    suspend fun reverse(point: GeoPoint): GeoPlace? =
+        runCatching { RemoteGeoProvider(provider.api()).reverse(point) }.getOrNull()
+    fun book(vehicle: Long, points: List<GeoPoint>, addresses: List<String>) = viewModelScope.launch {
         if (demo) {
             val v = sampleVehicles.find { it.id == vehicle } ?: return@launch
+            val distance = points.zipWithNext().sumOf { (a,b) ->
+                val dx = (b.lng-a.lng) * 111 * kotlin.math.cos(Math.toRadians(a.lat))
+                val dy = (b.lat-a.lat) * 111
+                kotlin.math.sqrt(dx*dx + dy*dy)
+            }
             val fare = v.baseFare + maxOf(0.0, distance - v.baseKm) * v.perKmRate + (addresses.size - 2) * 60
             val id = (database.trips().all().maxOfOrNull { it.id } ?: 1048L) + 1
             database.trips().put(listOf(Trip(id, v.name, fare.toInt(), "PENDING", addresses.joinToString(" → "))))
@@ -76,7 +87,7 @@ class OperationsViewModel @Inject constructor(
             return@launch
         }
         try {
-            provider.api().create(TripRequest(vehicle, distance, addresses))
+            provider.api().create(TripRequest(vehicle, points, addresses))
             mutable.update { it.copy(message = "Booking created") }
             refresh()
         } catch (_: Exception) { mutable.update { it.copy(message = "Booking could not be created") } }

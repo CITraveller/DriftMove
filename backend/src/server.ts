@@ -5,6 +5,7 @@ import { Server } from 'socket.io';
 import { z } from 'zod';
 import { pool } from './db.js';
 import { calculateFare } from './domain.js';
+import { geo, submittedSearch, validPoint, type Point } from './geo.js';
 
 const app = express();
 const server = createServer(app);
@@ -13,6 +14,42 @@ app.use(express.json());
 const api = express.Router();
 app.use('/api/v1', api);
 api.get('/health', (_req, res) => res.json({ status: 'ok' }));
+const pointSchema = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) });
+function queryPoint(lat: unknown, lng: unknown): Point | undefined {
+  if (lat === undefined && lng === undefined) return undefined;
+  if (lat === '' || lng === '' || lat === undefined || lng === undefined) throw new Error('Invalid coordinates');
+  const point = { lat: Number(lat), lng: Number(lng) };
+  if (!validPoint(point)) throw new Error('Invalid coordinates');
+  return point;
+}
+api.get('/geo/search', async (req, res) => {
+  const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  if (q.length < 3 || q.length > 200) { res.status(400).json({ error: 'Enter 3 to 200 characters.' }); return; }
+  try {
+    const bias = queryPoint(req.query.lat, req.query.lng);
+    const rows = req.query.submitted === '1' ? await submittedSearch(q,bias) : await geo.search(q,bias);
+    res.json(rows);
+  } catch { res.status(503).json({ error: 'Location search is temporarily unavailable. Please retry.' }); }
+});
+api.get('/geo/reverse', async (req, res) => {
+  try {
+    const point = queryPoint(req.query.lat, req.query.lng);
+    if (!point) { res.status(400).json({ error: 'Coordinates are required.' }); return; }
+    res.json(await geo.reverse(point));
+  } catch { res.status(503).json({ error: 'Address lookup is temporarily unavailable.' }); }
+});
+api.get('/geo/route', async (req, res) => {
+  try {
+    const points = String(req.query.points || '').split(';').map(pair => {
+      const [lng,lat] = pair.split(',');
+      return queryPoint(lat,lng);
+    });
+    if (points.length < 2 || points.length > 7 || points.some(p => !p)) {
+      res.status(400).json({ error: 'Provide two to seven coordinates.' }); return;
+    }
+    res.json(await geo.route(points as Point[]));
+  } catch { res.status(503).json({ error: 'Driving route unavailable. Please check the addresses and retry.' }); }
+});
 api.get('/vehicles', async (_req, res, next) => {
   try { res.json((await pool.query('SELECT * FROM vehicle_types WHERE active ORDER BY base_fare')).rows); }
   catch (e) { next(e); }
@@ -29,7 +66,7 @@ api.get('/trips', async (req, res, next) => {
 });
 const tripInput = z.object({
   vehicleTypeId: z.coerce.number().int().positive(),
-  distanceKm: z.coerce.number().positive().max(2000),
+  points: z.array(pointSchema).min(2).max(7),
   stops: z.array(z.string().trim().min(1).max(300)).min(2).max(7),
   pickupTime: z.string().datetime().optional(),
   payFromDemoWallet: z.boolean().optional()
@@ -38,13 +75,18 @@ api.post('/trips', async (req, res, next) => {
   const parsed = tripInput.safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: 'Enter a vehicle, distance and two to seven addresses.' }); return; }
   const input = parsed.data;
+  if (input.points.length !== input.stops.length) { res.status(400).json({ error: 'Each stop needs coordinates.' }); return; }
+  let route;
+  try { route = await geo.route(input.points); }
+  catch { res.status(503).json({ error: 'Driving route unavailable. Please retry.' }); return; }
+  if (route.distanceKm <= 0 || route.distanceKm > 2000) { res.status(400).json({ error: 'Route distance is outside the supported range.' }); return; }
   const client = await pool.connect().catch(e => { next(e); return null; });
   if (!client) return;
   try {
     await client.query('BEGIN');
     const vehicle = (await client.query('SELECT * FROM vehicle_types WHERE id=$1 AND active', [input.vehicleTypeId])).rows[0];
     if (!vehicle) { await client.query('ROLLBACK'); res.status(404).json({ error: 'Vehicle not found' }); return; }
-    const fare = calculateFare(vehicle.base_fare, vehicle.base_km, vehicle.per_km_rate, input.distanceKm, input.stops.length - 2);
+    const fare = calculateFare(vehicle.base_fare, vehicle.base_km, vehicle.per_km_rate, route.distanceKm, input.stops.length - 2);
     let customerId: string | null = null;
     let walletId: string | null = null;
     let balanceAfter = 0;
@@ -58,12 +100,12 @@ api.post('/trips', async (req, res, next) => {
     }
     const trip = (await client.query(
       'INSERT INTO trips(vehicle_type_id,distance_km,fare,pickup_time,customer_id) VALUES ($1,$2,$3,$4,$5) RETURNING *',
-      [input.vehicleTypeId, input.distanceKm, fare, input.pickupTime ?? null, customerId])).rows[0];
+      [input.vehicleTypeId, route.distanceKm, fare, input.pickupTime ?? null, customerId])).rows[0];
     if (walletId) await client.query(
       "INSERT INTO wallet_transactions(wallet_id,type,amount,balance_after,reference) VALUES ($1,'TRIP_DEBIT',$2,$3,$4)",
       [walletId, -fare, balanceAfter, 'trip:' + trip.id]);
     for (let i = 0; i < input.stops.length; i++) {
-      await client.query('INSERT INTO trip_stops(trip_id,sequence,address) VALUES ($1,$2,$3)', [trip.id, i, input.stops[i]]);
+      await client.query('INSERT INTO trip_stops(trip_id,sequence,address,lat,lng) VALUES ($1,$2,$3,$4,$5)', [trip.id, i, input.stops[i], input.points[i].lat, input.points[i].lng]);
     }
     await client.query('INSERT INTO audit_logs(action,entity,entity_id) VALUES ($1,$2,$3)', ['CREATE','TRIP',trip.id]);
     await client.query('COMMIT');

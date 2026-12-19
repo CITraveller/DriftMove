@@ -14,6 +14,7 @@ import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.Path
+import retrofit2.http.Query as HttpQuery
 import javax.inject.Singleton
 
 @Entity(tableName = "vehicles")
@@ -28,13 +29,35 @@ data class Vehicle(
 )
 @Entity(tableName = "trips")
 data class Trip(@PrimaryKey val id: Long, val vehicle: String?, val fare: Int, val status: String, val route: String = "")
-data class TripRequest(val vehicleTypeId: Long, val distanceKm: Double, val stops: List<String>, val payFromDemoWallet: Boolean = true)
+data class GeoPoint(val lat: Double, val lng: Double)
+data class GeoPlace(val name: String, val address: String, val lat: Double, val lng: Double, val distanceKm: Double? = null) {
+    fun point() = GeoPoint(lat, lng)
+    fun label() = address.ifBlank { name }
+}
+data class GeoRoute(val distanceKm: Double, val durationSeconds: Double, val coordinates: List<List<Double>>)
+interface GeoProvider {
+    suspend fun search(query: String, submitted: Boolean = false, bias: GeoPoint? = null): List<GeoPlace>
+    suspend fun reverse(point: GeoPoint): GeoPlace?
+    suspend fun route(points: List<GeoPoint>): GeoRoute
+}
+class RemoteGeoProvider(private val api: DriftMoveApi) : GeoProvider {
+    override suspend fun search(query: String, submitted: Boolean, bias: GeoPoint?) =
+        api.geoSearch(query, if (submitted) 1 else 0, bias?.lat, bias?.lng)
+    override suspend fun reverse(point: GeoPoint) = api.geoReverse(point.lat, point.lng)
+    override suspend fun route(points: List<GeoPoint>) =
+        api.geoRoute(points.joinToString(";") { "${it.lng},${it.lat}" })
+}
+data class TripRequest(val vehicleTypeId: Long, val points: List<GeoPoint>, val stops: List<String>, val payFromDemoWallet: Boolean = true)
 data class TripWire(val id: Long, val vehicle: String?, val fare: Int, val status: String, val stops: List<String>?)
 data class WalletRow(val role: String, val balance: Int)
 data class WalletBalance(val balance: Int)
 data class WalletAction(val amount: Int, val type: String)
 data class Assignment(val partnerId: Long)
 interface DriftMoveApi {
+    @GET("geo/search") suspend fun geoSearch(@HttpQuery("q") query: String, @HttpQuery("submitted") submitted: Int,
+        @HttpQuery("lat") lat: Double?, @HttpQuery("lng") lng: Double?): List<GeoPlace>
+    @GET("geo/reverse") suspend fun geoReverse(@HttpQuery("lat") lat: Double, @HttpQuery("lng") lng: Double): GeoPlace?
+    @GET("geo/route") suspend fun geoRoute(@HttpQuery("points") points: String): GeoRoute
     @GET("vehicles") suspend fun vehicles(): List<Vehicle>
     @GET("trips") suspend fun trips(): List<TripWire>
     @POST("trips") suspend fun create(@Body request: TripRequest): TripWire

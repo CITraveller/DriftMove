@@ -17,3 +17,7 @@
 .panel,.feature-card,.dialog{border-radius:var(--card-radius)}
 .primary,.secondary,.icon-btn{min-height:44px}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+.geo-results{display:grid;gap:4px;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:6px;box-shadow:0 6px 20px #20233018}
+.geo-results button{display:grid;gap:3px;text-align:left;background:transparent;border:0;border-radius:8px;padding:9px;min-height:44px;color:var(--ink)}
+.geo-results button:hover{background:var(--bg)}
+.geo-results small{color:var(--muted);font-weight:400}

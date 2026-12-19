@@ -1,3 +1,4 @@
+import { selectedPoints } from './geo-ui.js';
 const paths = {
   grid:'<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="14" y="3" width="7" height="8" rx="2"/><rect x="3" y="14" width="8" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>',
   truck:'<path d="M3 6h12v11H3zM15 10h4l3 4v3h-7"/><circle cx="7" cy="18" r="2"/><circle cx="18" cy="18" r="2"/>',
@@ -216,10 +217,10 @@ function dialog(title,body,actions='') {
 }
 function createBooking(index=2) {
   dialog('Create booking',`<form id="booking-form" class="form-grid">
-    <label>Pickup address<input name="pickup" required placeholder="e.g. Wadgaon Sheri"></label>
-    <label>Drop address<input name="drop" required placeholder="e.g. Kharadi"></label>
+    <label>Pickup address<input name="pickup" data-geo autocomplete="off" required placeholder="Search pickup"></label>
+    <label>Drop address<input name="drop" data-geo autocomplete="off" required placeholder="Search drop"></label>
     <label>Vehicle<select name="vehicle">${vehicles.map((v,i)=>`<option value="${i}" ${i===index?'selected':''}>${v.name} · ${v.capacity} kg</option>`).join('')}</select></label>
-    <label>Distance (km)<input name="distance" type="number" min="1" max="2000" value="10" required></label>
+    <label>Driving distance (km)<input name="distance" type="number" value="" readonly placeholder="Select locations"></label>
     <label>Pickup time<select name="time"><option>ASAP</option><option>Scheduled</option></select></label>
     <div id="schedule-field" hidden><label>Scheduled pickup<input name="scheduled" type="datetime-local"></label></div>
     <label>Additional stops<input name="stops" type="number" min="0" max="5" value="0"></label>
@@ -232,7 +233,7 @@ function fareFor(v,d,stops=0) {return v.base+Math.max(0,d-5)*v.rate+stops*60;}
 function updateFare() {
   const form=document.getElementById('booking-form'); if(!form)return;
   const f=new FormData(form),v=vehicles[Number(f.get('vehicle'))];
-  document.getElementById('fare-preview').textContent='Estimated fare '+money(fareFor(v,Number(f.get('distance')),Number(f.get('stops'))));
+  document.getElementById('fare-preview').textContent=f.get('distance')?'Estimated fare '+money(fareFor(v,Number(f.get('distance')),Number(f.get('stops')))):'Select locations to calculate fare';
 }
 function updateBookingFields() {
   const form=document.getElementById('booking-form');if(!form)return;
@@ -243,7 +244,7 @@ function updateBookingFields() {
   const fields=document.getElementById('stop-fields');
   if(fields.children.length!==count){
     const previous=[...fields.querySelectorAll('input')].map(x=>x.value);
-    fields.innerHTML=Array.from({length:count},(_,i)=>`<label>Stop ${i+1} address<input name="stop-${i}" required value="${escapeHtml(previous[i]||'')}"></label>`).join('');
+    fields.innerHTML=Array.from({length:count},(_,i)=>`<label>Stop ${i+1} address<input name="stop-${i}" data-geo autocomplete="off" required value="${escapeHtml(previous[i]||'')}"></label>`).join('');
   }
 }
 function changeWorkspace(name) {
@@ -348,7 +349,9 @@ document.addEventListener('submit',async e=>{
     if(!pickup||!drop){toast('Enter both addresses');return;}
     if(workspace==='Customer'&&state.customerWallet<fare){toast('Add wallet balance before booking');return;}
     if(apiMode){
-      const ok=await apiChange('/trips','POST',{vehicleTypeId:v.id,distanceKm:distance,stops:addresses,payFromDemoWallet:workspace==='Customer',...(f.get('scheduled')?{pickupTime:new Date(String(f.get('scheduled'))).toISOString()}:{})},'Booking created');
+      const points=selectedPoints(form);
+      if(!points || !distance){toast('Select each location and wait for the driving route');return;}
+      const ok=await apiChange('/trips','POST',{vehicleTypeId:v.id,points,stops:addresses,payFromDemoWallet:workspace==='Customer',...(f.get('scheduled')?{pickupTime:new Date(String(f.get('scheduled'))).toISOString()}:{})},'Booking created');
       if(ok&&workspace==='Customer'){save();changeView('Trips');}
       return;
     }
