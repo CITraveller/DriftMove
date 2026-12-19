@@ -9,4 +9,4 @@ The root `vercel.json` builds the web console and exposes the Express API throug
 
 The hosted API is for synthetic testing only. It has no account access controls or real payment integration. Do not enter personal, banking or payment information. The database is shared by all testers and is writable through the API. Account isolation and production services remain unfinished.
 
-The build requires a database connection. A deployment without `DATABASE_URL` deliberately stops with an explanatory message.
+Without `DATABASE_URL`, Vercel publishes the browser-local demo. Add the database variable and redeploy to enable shared data and Android connections.
