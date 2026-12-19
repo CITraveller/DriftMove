@@ -47,7 +47,8 @@ class RemoteGeoProvider(private val api: DriftMoveApi) : GeoProvider {
     override suspend fun route(points: List<GeoPoint>) =
         api.geoRoute(points.joinToString(";") { "${it.lng},${it.lat}" })
 }
-data class TripRequest(val vehicleTypeId: Long, val points: List<GeoPoint>, val stops: List<String>, val payFromDemoWallet: Boolean = true)
+data class TripRequest(val vehicleTypeId: Long, val points: List<GeoPoint>, val stops: List<String>,
+    val payFromDemoWallet: Boolean = true, val goodsType: String = "", val pickupTime: String? = null)
 data class TripWire(val id: Long, val vehicle: String?, val fare: Int, val status: String, val stops: List<String>?)
 data class WalletRow(val role: String, val balance: Int)
 data class WalletBalance(val balance: Int)

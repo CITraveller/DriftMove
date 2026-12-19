@@ -18,12 +18,16 @@ data class MobileState(
     val nearby: Boolean = true,
     val balance: Int = 0,
     val demo: Boolean = true,
-    val server: String = ""
+    val server: String = "",
+    val recent: List<GeoPlace> = emptyList(),
+    val saved: List<SavedPlace> = emptyList(),
+    val bookingCreated: Boolean = false
 )
 @HiltViewModel
 class OperationsViewModel @Inject constructor(
     private val provider: ApiProvider,
-    private val database: DriftMoveDatabase
+    private val database: DriftMoveDatabase,
+    private val places: PlaceStore
 ) : ViewModel() {
     private val demo get() = provider.url.contains("example.invalid")
     private val partner get() = BuildConfig.WORKSPACE == "Partner"
@@ -38,7 +42,21 @@ class OperationsViewModel @Inject constructor(
     )
     private val mutable = MutableStateFlow(MobileState())
     val state = mutable.asStateFlow()
-    init { refresh() }
+    init { mutable.update { it.copy(recent = places.recent(), saved = places.saved()) }; refresh() }
+    fun rememberPlace(place: GeoPlace) {
+        places.remember(place)
+        mutable.update { it.copy(recent = places.recent()) }
+    }
+    fun savePlace(label: String, place: GeoPlace) {
+        if (label.isBlank()) return
+        places.save(label.trim(), place)
+        mutable.update { it.copy(saved = places.saved()) }
+    }
+    fun removePlace(label: String) {
+        places.remove(label)
+        mutable.update { it.copy(saved = places.saved()) }
+    }
+    fun consumeBooking() { mutable.update { it.copy(bookingCreated = false) } }
     fun refresh() = viewModelScope.launch {
         mutable.update { it.copy(loading = true, message = "", demo = demo, server = if (demo) "" else provider.url) }
         if (demo) {
@@ -72,7 +90,7 @@ class OperationsViewModel @Inject constructor(
         runCatching { RemoteGeoProvider(provider.api()).route(points) }.getOrNull()
     suspend fun reverse(point: GeoPoint): GeoPlace? =
         runCatching { RemoteGeoProvider(provider.api()).reverse(point) }.getOrNull()
-    fun book(vehicle: Long, points: List<GeoPoint>, addresses: List<String>) = viewModelScope.launch {
+    fun book(vehicle: Long, points: List<GeoPoint>, addresses: List<String>, goods: String = "", pickupTime: String? = null) = viewModelScope.launch {
         if (demo) {
             val v = sampleVehicles.find { it.id == vehicle } ?: return@launch
             val distance = points.zipWithNext().sumOf { (a,b) ->
@@ -83,12 +101,13 @@ class OperationsViewModel @Inject constructor(
             val fare = v.baseFare + maxOf(0.0, distance - v.baseKm) * v.perKmRate + (addresses.size - 2) * 60
             val id = (database.trips().all().maxOfOrNull { it.id } ?: 1048L) + 1
             database.trips().put(listOf(Trip(id, v.name, fare.toInt(), "PENDING", addresses.joinToString(" → "))))
+            mutable.update { it.copy(bookingCreated = true) }
             refresh()
             return@launch
         }
         try {
-            provider.api().create(TripRequest(vehicle, points, addresses))
-            mutable.update { it.copy(message = "Booking created") }
+            provider.api().create(TripRequest(vehicle, points, addresses, goodsType = goods, pickupTime = pickupTime))
+            mutable.update { it.copy(message = "Booking created", bookingCreated = true) }
             refresh()
         } catch (_: Exception) { mutable.update { it.copy(message = "Booking could not be created") } }
     }

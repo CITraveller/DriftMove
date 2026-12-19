@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nav_home">Home</string>
+    <string name="nav_orders">Orders</string>
+    <string name="nav_coins">Coins</string>
+    <string name="nav_payments">Payments</string>
+    <string name="nav_account">Account</string>
+    <string name="nav_pickup">Pickup</string>
+    <string name="nav_record">Record</string>
+    <string name="nav_wallet">Wallet</string>
+    <string name="nav_mission">Mission</string>
+    <string name="nav_profile">Profile</string>
+    <string name="home_title">Where are we moving?</string>
+    <string name="book_vehicle">Book a vehicle</string>
+</resources>

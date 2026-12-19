@@ -68,6 +68,7 @@ const tripInput = z.object({
   vehicleTypeId: z.coerce.number().int().positive(),
   points: z.array(pointSchema).min(2).max(7),
   stops: z.array(z.string().trim().min(1).max(300)).min(2).max(7),
+  goodsType: z.string().trim().max(100).optional(),
   pickupTime: z.string().datetime().optional(),
   payFromDemoWallet: z.boolean().optional()
 });
@@ -99,8 +100,8 @@ api.post('/trips', async (req, res, next) => {
       await client.query('UPDATE wallets SET balance=$1 WHERE id=$2', [balanceAfter, walletId]);
     }
     const trip = (await client.query(
-      'INSERT INTO trips(vehicle_type_id,distance_km,fare,pickup_time,customer_id) VALUES ($1,$2,$3,$4,$5) RETURNING *',
-      [input.vehicleTypeId, route.distanceKm, fare, input.pickupTime ?? null, customerId])).rows[0];
+      'INSERT INTO trips(vehicle_type_id,distance_km,fare,pickup_time,customer_id,goods_type) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *',
+      [input.vehicleTypeId, route.distanceKm, fare, input.pickupTime ?? null, customerId, input.goodsType || null])).rows[0];
     if (walletId) await client.query(
       "INSERT INTO wallet_transactions(wallet_id,type,amount,balance_after,reference) VALUES ($1,'TRIP_DEBIT',$2,$3,$4)",
       [walletId, -fare, balanceAfter, 'trip:' + trip.id]);

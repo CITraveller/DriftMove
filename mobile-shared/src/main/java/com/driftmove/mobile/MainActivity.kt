@@ -16,11 +16,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.delay
+
+private fun tabLabel(name: String): Int = when (name) {
+    "Home" -> R.string.nav_home
+    "Orders" -> R.string.nav_orders
+    "Coins" -> R.string.nav_coins
+    "Payments" -> R.string.nav_payments
+    "Account" -> R.string.nav_account
+    "Pickup" -> R.string.nav_pickup
+    "Record" -> R.string.nav_record
+    "Wallet" -> R.string.nav_wallet
+    "Mission" -> R.string.nav_mission
+    else -> R.string.nav_profile
+}
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -39,6 +53,15 @@ private fun DriftScreen(model: OperationsViewModel) {
         else listOf("Home", "Orders", "Coins", "Payments", "Account")
     var tab by rememberSaveable { mutableStateOf(tabs.first()) }
     var booking by rememberSaveable { mutableStateOf(false) }
+    var prefill by remember { mutableStateOf<GeoPlace?>(null) }
+    LaunchedEffect(state.bookingCreated) {
+        if (state.bookingCreated) {
+            booking = false
+            prefill = null
+            tab = "Orders"
+            model.consumeBooking()
+        }
+    }
     val colors = MaterialTheme.colorScheme
     Scaffold(
         containerColor = colors.background,
@@ -55,7 +78,7 @@ private fun DriftScreen(model: OperationsViewModel) {
                 tabs.forEachIndexed { index, name ->
                     NavigationBarItem(selected = tab == name, onClick = { tab = name },
                         icon = { Text(listOf("⌂", "▤", "◉", "₹", "●")[index]) },
-                        label = { Text(name) })
+                        label = { Text(stringResource(tabLabel(name))) })
                 }
             }
         }
@@ -73,25 +96,41 @@ private fun DriftScreen(model: OperationsViewModel) {
             }
             if (booking) {
                 TextButton(onClick = { booking = false }) { Text("← Back") }
-                BookingContent(state.vehicles, model) { id, points, stops ->
-                    model.book(id, points, stops)
-                    booking = false
-                    tab = "Orders"
+                BookingContent(state.vehicles, model, prefill) { id, points, stops, goods, time ->
+                    model.book(id, points, stops, goods, time)
                 }
             } else when (tab) {
                 "Home" -> {
                     Text("DriftMove Customer", color = colors.primary, style = MaterialTheme.typography.labelLarge)
-                    Text("Where are we moving?", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.home_title), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                     Surface(color = colors.surface, shape = MaterialTheme.shapes.large) {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Where to?", style = MaterialTheme.typography.titleLarge)
                             Text("Choose pickup and drop locations to book a trip.", color = colors.onSurfaceVariant)
-                            Button(onClick = { booking = true }, modifier = Modifier.fillMaxWidth()) { Text("Book a vehicle") }
+                            Button(onClick = { prefill = null; booking = true }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.book_vehicle)) }
+                        }
+                    }
+                    if (state.saved.isNotEmpty()) {
+                        Text("Saved addresses", style = MaterialTheme.typography.titleLarge)
+                        state.saved.forEach { saved ->
+                            Surface(onClick = { prefill = saved.place; booking = true }, color = colors.surface,
+                                shape = MaterialTheme.shapes.large) {
+                                Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                                    Text(saved.label, style = MaterialTheme.typography.titleMedium)
+                                    Text(saved.place.label(), style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                    if (state.recent.isNotEmpty()) {
+                        Text("Recent places", style = MaterialTheme.typography.titleLarge)
+                        state.recent.take(4).forEach { place ->
+                            TextButton(onClick = { prefill = place; booking = true }) { Text(place.label()) }
                         }
                     }
                     Text("Choose a vehicle", style = MaterialTheme.typography.titleLarge)
                     state.vehicles.take(5).forEach { vehicle ->
-                        VehicleRow(vehicle, false) { booking = true }
+                        VehicleRow(vehicle, false) { prefill = null; booking = true }
                     }
                     if (state.trips.any { it.status in listOf("ASSIGNED", "IN_TRANSIT") }) {
                         Text("Ongoing trip", style = MaterialTheme.typography.titleLarge)
@@ -184,7 +223,7 @@ private fun DriftScreen(model: OperationsViewModel) {
                             Button(onClick = { model.connect(server) }) { Text("Connect") }
                         }
                     }
-                    EmptyState("Saved addresses and profile details are not connected yet")
+                    if (!partner) SavedAddresses(model, state.saved)
                 }
             }
         }

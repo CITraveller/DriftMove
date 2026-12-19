@@ -12,6 +12,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.Manifest
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.LocationServices
@@ -19,9 +21,10 @@ import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.ZonedDateTime
 
 @Composable
-private fun LocationField(label: String, place: GeoPlace?, model: OperationsViewModel, bias: GeoPoint? = null, onPlace: (GeoPlace?) -> Unit) {
+fun LocationField(label: String, place: GeoPlace?, model: OperationsViewModel, bias: GeoPoint? = null, onPlace: (GeoPlace?) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf(place?.label() ?: "") }
@@ -30,6 +33,13 @@ private fun LocationField(label: String, place: GeoPlace?, model: OperationsView
     var submitted by remember { mutableStateOf(false) }
     var mapOpen by remember { mutableStateOf(false) }
     var rationale by remember { mutableStateOf(false) }
+    fun choose(found: GeoPlace) {
+        query = found.label()
+        model.rememberPlace(found)
+        onPlace(found)
+        results = emptyList()
+        message = ""
+    }
     val locate: () -> Unit = {
         try {
             LocationServices.getFusedLocationProviderClient(context)
@@ -39,7 +49,7 @@ private fun LocationField(label: String, place: GeoPlace?, model: OperationsView
                     else scope.launch {
                         val found = model.reverse(GeoPoint(location.latitude, location.longitude))
                         if (found == null) message = "Address lookup unavailable."
-                        else { query = found.label(); onPlace(found); message = "" }
+                        else choose(found)
                     }
                 }.addOnFailureListener { message = "Current location unavailable." }
         } catch (_: SecurityException) { message = "Location permission is required." }
@@ -70,10 +80,7 @@ private fun LocationField(label: String, place: GeoPlace?, model: OperationsView
         if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodySmall)
         results.forEach { result ->
             TextButton(onClick = {
-                query = result.label()
-                onPlace(result)
-                results = emptyList()
-                message = ""
+                choose(result)
             }, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth()) {
                     Text(result.name, style = MaterialTheme.typography.titleSmall)
@@ -83,6 +90,14 @@ private fun LocationField(label: String, place: GeoPlace?, model: OperationsView
         }
         if (query.trim().length >= 3 && place == null && !submitted) {
             TextButton(onClick = { submitted = true }) { Text("Search more places") }
+        }
+        if (query.isBlank()) {
+            model.state.value.saved.forEach { saved ->
+                TextButton(onClick = { choose(saved.place) }) { Text("${saved.label} · ${saved.place.label()}") }
+            }
+            model.state.value.recent.take(3).forEach { recent ->
+                TextButton(onClick = { choose(recent) }) { Text(recent.label()) }
+            }
         }
         Row {
             TextButton(onClick = { mapOpen = true }) { Text("Select on map") }
@@ -117,7 +132,7 @@ private fun LocationField(label: String, place: GeoPlace?, model: OperationsView
                     DriftMap(Modifier.fillMaxWidth().height(340.dp), center = center) { point -> center = point }
                     Text(if (loading) "Looking up address…" else address?.label() ?: "Address unavailable. Move the map to retry.")
                     Button(onClick = {
-                        address?.let { query = it.label(); onPlace(it) }
+                        address?.let { choose(it) }
                         mapOpen = false
                     }, enabled = !loading && address != null, modifier = Modifier.fillMaxWidth()) { Text("Confirm location") }
                     TextButton(onClick = { mapOpen = false }) { Text("Cancel") }
@@ -128,13 +143,49 @@ private fun LocationField(label: String, place: GeoPlace?, model: OperationsView
 }
 
 @Composable
-fun BookingContent(vehicles: List<Vehicle>, model: OperationsViewModel,
-    onBook: (Long, List<GeoPoint>, List<String>) -> Unit) {
-    var pickup by remember { mutableStateOf<GeoPlace?>(null) }
+fun SavedAddresses(model: OperationsViewModel, saved: List<SavedPlace>) {
+    var adding by remember { mutableStateOf(false) }
+    var place by remember { mutableStateOf<GeoPlace?>(null) }
+    var label by remember { mutableStateOf("Home") }
+    var customLabel by remember { mutableStateOf("") }
+    Text("Saved addresses", style = MaterialTheme.typography.titleLarge)
+    saved.forEach { entry ->
+        Surface(color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.large) {
+            Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(entry.label, style = MaterialTheme.typography.titleMedium)
+                    Text(entry.place.label(), style = MaterialTheme.typography.bodySmall)
+                }
+                TextButton(onClick = { model.removePlace(entry.label) }) { Text("Remove") }
+            }
+        }
+    }
+    if (adding) {
+        listOf("Home", "Office", "Custom").forEach {
+            FilterChip(selected = label == it, onClick = { label = it }, label = { Text(it) })
+        }
+        if (label == "Custom") OutlinedTextField(customLabel, { customLabel = it }, label = { Text("Address label") })
+        LocationField("Address", place, model) { place = it }
+        Button(onClick = {
+            place?.let { model.savePlace(if (label == "Custom") customLabel else label, it) }
+            place = null
+            adding = false
+        }, enabled = place != null && (label != "Custom" || customLabel.isNotBlank())) { Text("Save address") }
+        TextButton(onClick = { adding = false; place = null }) { Text("Cancel") }
+    } else TextButton(onClick = { label = "Home"; adding = true }) { Text("+ Add saved address") }
+}
+
+@Composable
+fun BookingContent(vehicles: List<Vehicle>, model: OperationsViewModel, prefill: GeoPlace? = null,
+    onBook: (Long, List<GeoPoint>, List<String>, String, String?) -> Unit) {
+    var pickup by remember { mutableStateOf(prefill) }
     var drop by remember { mutableStateOf<GeoPlace?>(null) }
     val stops = remember { mutableStateListOf<GeoPlace?>() }
     var selected by remember(vehicles) { mutableStateOf(vehicles.firstOrNull()) }
     var review by rememberSaveable { mutableStateOf(false) }
+    var details by rememberSaveable { mutableStateOf(false) }
+    var goods by rememberSaveable { mutableStateOf("Household") }
+    var scheduled by rememberSaveable { mutableStateOf<String?>(null) }
     var route by remember { mutableStateOf<GeoRoute?>(null) }
     var routeMessage by remember { mutableStateOf("") }
     val locations = listOf(pickup) + stops.toList() + listOf(drop)
@@ -150,7 +201,35 @@ fun BookingContent(vehicles: List<Vehicle>, model: OperationsViewModel,
     val vehicle = selected
     val distance = route?.distanceKm ?: 0.0
     val fare = if (vehicle != null) vehicle.baseFare + maxOf(0.0, distance - vehicle.baseKm) * vehicle.perKmRate + stops.size * 60 else 0.0
-    if (review && vehicle != null && route != null) {
+    if (details && vehicle != null && route != null) {
+        val context = LocalContext.current
+        Text("Goods & payment", style = MaterialTheme.typography.headlineMedium)
+        Text("What are you sending?", style = MaterialTheme.typography.titleLarge)
+        listOf("Household", "Furniture", "FMCG", "Machinery", "Other").forEach { item ->
+            FilterChip(selected = goods == item, onClick = { goods = item }, label = { Text(item) })
+        }
+        Text("Pickup time", style = MaterialTheme.typography.titleLarge)
+        Row {
+            FilterChip(selected = scheduled == null, onClick = { scheduled = null }, label = { Text("ASAP") })
+            Spacer(Modifier.width(8.dp))
+            FilterChip(selected = scheduled != null, onClick = {
+                val now = ZonedDateTime.now().plusHours(1)
+                DatePickerDialog(context, { _, year, month, day ->
+                    TimePickerDialog(context, { _, hour, minute ->
+                        val time = now.withYear(year).withMonth(month + 1).withDayOfMonth(day)
+                            .withHour(hour).withMinute(minute).withSecond(0).withNano(0)
+                        scheduled = time.toInstant().toString()
+                    }, now.hour, now.minute, false).show()
+                }, now.year, now.monthValue - 1, now.dayOfMonth).show()
+            }, label = { Text("Schedule") })
+        }
+        scheduled?.let { Text("Scheduled · $it") }
+        Text("Payment", style = MaterialTheme.typography.titleLarge)
+        Text("Test wallet · ₹${fare.toInt()}")
+        Button(onClick = { onBook(vehicle.id, points, locations.filterNotNull().map { it.label() }, goods, scheduled) },
+            modifier = Modifier.fillMaxWidth()) { Text("Confirm booking") }
+        TextButton(onClick = { details = false }) { Text("Back to review") }
+    } else if (review && vehicle != null && route != null) {
         Text("Review booking", style = MaterialTheme.typography.headlineMedium)
         DriftMap(Modifier.fillMaxWidth().height(220.dp), center = pickup?.point(), route = route)
         VehicleRow(vehicle, true) {}
@@ -162,8 +241,7 @@ fun BookingContent(vehicles: List<Vehicle>, model: OperationsViewModel,
                 Text("Estimated fare · ₹${fare.toInt()}", style = MaterialTheme.typography.titleLarge)
             }
         }
-        Button(onClick = { onBook(vehicle.id, points, locations.filterNotNull().map { it.label() }) },
-            modifier = Modifier.fillMaxWidth()) { Text("Confirm booking") }
+        Button(onClick = { details = true }, modifier = Modifier.fillMaxWidth()) { Text("Choose goods & payment") }
         TextButton(onClick = { review = false }) { Text("Edit details") }
     } else {
         Text("Book a trip", style = MaterialTheme.typography.headlineMedium)
